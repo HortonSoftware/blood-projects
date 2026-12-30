@@ -1,0 +1,63 @@
+/// Reading and writing files, and the stages that a run keeps for the next one.
+namespace collect
+
+/// A line for the person who runs this.
+priv fn say(s: str) needs { std.sys.Stdio } { std.sys.Stdio.eprintln(s) }
+
+priv fn read_json<T: std.Json>(path: str) -> T needs { std.sys.Fs } fails { Stop } {
+    let bytes = std.sys.Fs.read(path) catch { e => fail Stop { why: "$path: ${e.kind.message()}" } }
+    std.json.decode_bytes(bytes) catch { e => fail Stop { why: "$path is not what was expected: ${e.format()}" } }
+}
+
+/// Writes the whole file or nothing. A link at `path` is replaced; what it pointed to stays as it was.
+priv fn write_file(path: str, text: str) needs { std.sys.Fs } fails { Stop } {
+    let folder = std.path.parent(path) ?? ""
+    if !folder.is_empty() {
+        std.sys.Fs.make_dir_all(folder) catch { e => fail Stop { why: "$folder: ${e.kind.message()}" } }
+    }
+    std.sys.Fs.write_atomic(path, std.bytes.of_str(text)) catch { e => fail Stop { why: "$path: ${e.kind.message()}" } }
+}
+
+/// Takes a kept file away, if it is there.
+priv fn forget(path: str) needs { std.sys.Fs } fails { Stop } {
+    let there = std.sys.Fs.exists(path) catch { e => fail Stop { why: "$path: ${e.kind.message()}" } }
+    if there { std.sys.Fs.remove(path) catch { e => fail Stop { why: "$path: ${e.kind.message()}" } } }
+}
+
+/// What a stage found, and when.
+@derive(std.Json)
+pub struct Kept<T> {
+    @std.Json(omit_empty: true)
+    pub key: str = ""
+    /// Milliseconds since 1970.
+    pub at: i64
+    pub result: T
+}
+
+/// A kept stage answers for this long.
+priv const SIX_HOURS_MS: i64 = 6 * 3600 * 1000
+
+/// What a stage was given, in short. When that changes, the kept result no longer answers the question.
+priv fn key_of(input: [str]) -> str {
+    let all = std.bytes.Bytes.new()
+    for s in input {
+        all.push_str(s)
+        all.push_byte('\n')
+    }
+    std.enc.hex_str(std.crypto.blake2s_256(all))
+}
+
+/// What the stage at `path` found, if it was given the same and is not too old. So a restart picks up where a run stopped.
+priv fn kept<T: std.Json>(path: str, key: str) -> Option<Kept<T>> needs { std.sys.Fs, std.sys.Clock } {
+    let bytes = std.sys.Fs.read(path) catch { std.sys.IoError { .. } => return .None }
+    // One that can't be read is as good as none: the stage just runs again.
+    let old: Kept<T> = std.json.decode_bytes(bytes) catch { std.json.Bad { .. } => return .None }
+    let age = now_ms() - old.at
+    if old.key == key && age >= 0 && age < SIX_HOURS_MS { .Some(old) } else { .None }
+}
+
+priv fn keep<T: std.Json>(path: str, key: str, at: i64, move result: T) -> T needs { std.sys.Fs } fails { Stop } {
+    let all = Kept<T> { key: key.clone(), at, result }
+    write_file(path, std.json.encode(all))?
+    all.result
+}

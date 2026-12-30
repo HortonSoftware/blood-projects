@@ -1,0 +1,363 @@
+/// Reads the parts of `package.blood`, `workspace.blood` and `package.lock` that the site shows.
+/// These are Blood literals. We need names, sources and versions, so this scans; it does not evaluate.
+namespace collect
+
+@derive(Copy, Eq, std.Show)
+pub enum From {
+    Blood
+    Git
+    Local
+}
+
+@derive(Eq, std.Show)
+pub struct Dep {
+    pub name: str
+    pub from: From
+    /// owner/name, for a git source on GitHub.
+    pub repo: Option<str> = .None
+}
+
+pub struct Manifest {
+    pub name: Option<str>
+    pub toolchain: Option<str>
+    pub entry: bool
+    pub deps: Vec<Dep>
+    pub members: Vec<str>
+}
+
+/// The longest real manifest is far shorter. This only stops a broken or hostile file from taking minutes.
+priv const LONGEST: u64 = 100_000
+
+priv const OFFICIAL: str = "anomalyco/blood"
+
+priv fn is_space(b: u8) -> bool { b == ' ' || (b >= 9 && b <= 13) }
+
+priv fn is_word(b: u8) -> bool { std.text.is_ascii_alnum(b) || b == '_' }
+
+priv fn opens(b: u8) -> bool { b == '{' || b == '[' || b == '(' }
+
+priv fn closes(b: u8) -> bool { b == '}' || b == ']' || b == ')' }
+
+priv fn skip_space(s: str, from: u64) -> u64 {
+    let i = from
+    while i < s.len() && is_space(s.byte(i)) { i += 1 }
+    i
+}
+
+/// How long JavaScript would call `s`. GitHub's own lists count this way, and so do our limits.
+priv fn utf16_len(s: str) -> u64 {
+    let n: u64 = 0
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b < 0x80 || b >= 0xC0 { n += 1 }
+        if b >= 0xF0 { n += 1 }
+    }
+    n
+}
+
+/// Drops `//` comments without touching the `//` inside "https://…".
+priv fn strip_comments(src: str) -> str {
+    let out = std.text.with_capacity(src.len())
+    let kept: u64 = 0
+    let i: u64 = 0
+    // A string that never closes is no string, and neither is one that begins inside it.
+    let broken: u64 = 0
+    while i < src.len() {
+        let b = src.byte(i)
+        if b == '"' && i >= broken {
+            match string_end(src, i) {
+                .Ok(end) => { i = end }
+                .Err(at) => {
+                    broken = at
+                    i += 1
+                }
+            }
+        } else if b == '/' && std.text.matches_at(src, i, "//") {
+            out.push(src[kept..i])
+            while i < src.len() && src.byte(i) != '\n' { i += 1 }
+            kept = i
+        } else {
+            i += 1
+        }
+    }
+    out.push(src[kept..])
+    out
+}
+
+/// Where the string that opens at `at` ends, or where it turns out not to be one.
+priv fn string_end(src: str, at: u64) -> Result<u64, u64> {
+    let i = at + 1
+    while i < src.len() {
+        let b = src.byte(i)
+        if b == '"' { return .Ok(i + 1) }
+        if b == '\\' {
+            if i + 1 >= src.len() || src.byte(i + 1) == '\n' || src.byte(i + 1) == '\r' { return .Err(i + 1) }
+            i += 1
+        }
+        i += 1
+    }
+    .Err(src.len())
+}
+
+/// The index after a string that opens at `at`; an open one runs to the end.
+priv fn past_string(src: str, at: u64) -> u64 {
+    let i = at + 1
+    while i < src.len() && src.byte(i) != '"' {
+        i += if src.byte(i) == '\\' { 2 } else { 1 }
+    }
+    std.num.min(i + 1, src.len())
+}
+
+/// Where the text ends that the bracket at `open` begins, ignoring brackets in strings.
+priv fn closing(src: str, open: u64) -> u64 {
+    let depth: u64 = 0
+    let i = open
+    while i < src.len() {
+        let b = src.byte(i)
+        if b == '"' {
+            i = past_string(src, i)
+            continue
+        }
+        if opens(b) { depth += 1 }
+        if closes(b) {
+            depth -= 1
+            if depth == 0 { return i }
+        }
+        i += 1
+    }
+    src.len()
+}
+
+/// What stands between the brackets of every `word { … }`, as positions in `src`.
+priv fn blocks(src: str, word: str) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    let from: u64 = 0
+    while (try src.find_from(word, from)).ok() is .Some(at) {
+        let open = skip_space(src, at + word.len())
+        from = at + word.len()
+        if at > 0 && is_word(src.byte(at - 1)) { continue }
+        if open < src.len() && src.byte(open) == '{' {
+            out.push((open + 1, closing(src, open)))
+            from = open + 1
+        }
+    }
+    out
+}
+
+priv fn first_block(src: str, word: str) -> Option<(u64, u64)> { blocks(src, word).get_cloned(0) }
+
+/// `src` with every nested bracket emptied, so a field found in it belongs to the top level.
+priv fn top(src: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(src.len())
+    let bytes = std.bytes.of_str(src)
+    let depth: i64 = 0
+    let i: u64 = 0
+    while i < src.len() {
+        let b = src.byte(i)
+        if b == '"' {
+            let end = past_string(src, i)
+            if depth == 0 { out.push_bytes(bytes.view_of()[i..end]) }
+            i = end
+            continue
+        }
+        if closes(b) { depth -= 1 }
+        if depth == 0 { out.push_byte(b) }
+        if opens(b) { depth += 1 }
+        i += 1
+    }
+    out.to_str() ?? ""
+}
+
+/// The text in quotes after `name:`, where `name` begins the text or follows a space, a comma or a bracket.
+priv fn field(src: str, name: str) -> Option<str> {
+    let from: u64 = 0
+    while (try src.find_from(name, from)).ok() is .Some(at) {
+        from = at + 1
+        if at > 0 {
+            let before = src.byte(at - 1)
+            if !is_space(before) && before != ',' && before != '{' { continue }
+        }
+        let colon = skip_space(src, at + name.len())
+        if colon >= src.len() || src.byte(colon) != ':' { continue }
+        let quote = skip_space(src, colon + 1)
+        if quote >= src.len() || src.byte(quote) != '"' { continue }
+        let end = src.find_from("\"", quote + 1) catch { NotFound { .. } => return .None }
+        return .Some(src[quote + 1..end].clone())
+    }
+    .None
+}
+
+/// Whether `src` has `word` with nothing of a longer word before it, then `:`. Answers where the colon ends.
+priv fn after_key(src: str, word: str, from: u64) -> Option<u64> {
+    let next = from
+    while (try src.find_from(word, next)).ok() is .Some(at) {
+        next = at + 1
+        if at > 0 && is_word(src.byte(at - 1)) { continue }
+        let colon = skip_space(src, at + word.len())
+        if colon < src.len() && src.byte(colon) == ':' { return .Some(colon + 1) }
+    }
+    .None
+}
+
+/// The texts in quotes in the list `key: [ … ]`.
+priv fn list_of(src: str, key: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let from: u64 = 0
+    while after_key(src, key, from) is .Some(after) {
+        from = after
+        let open = skip_space(src, after)
+        if open >= src.len() || src.byte(open) != '[' { continue }
+        let end = src.find_from("]", open) catch { NotFound { .. } => return out }
+        let i = open
+        while i < end {
+            if src.byte(i) != '"' {
+                i += 1
+                continue
+            }
+            let close = src.find_from("\"", i + 1) ?? end
+            if close >= end { break }
+            if close > i + 1 {
+                out.push(src[i + 1..close].clone())
+                i = close + 1
+            } else {
+                i = close
+            }
+        }
+        return out
+    }
+    out
+}
+
+priv fn says_blood(src: str) -> bool {
+    let from: u64 = 0
+    while (try src.find_from("source", from)).ok() is .Some(at) {
+        from = at + 1
+        let colon = skip_space(src, at + 6)
+        if colon >= src.len() || src.byte(colon) != ':' { continue }
+        let dot = skip_space(src, colon + 1)
+        if std.text.matches_at(src, dot, ".Blood") && (dot + 6 == src.len() || !is_word(src.byte(dot + 6))) { return true }
+    }
+    false
+}
+
+priv fn is_name_byte(b: u8) -> bool { is_word(b) || b == '.' || b == '-' }
+
+priv fn all_name(s: str) -> bool {
+    for i in 0..s.len() {
+        if !is_name_byte(s.byte(i)) { return false }
+    }
+    !s.is_empty()
+}
+
+/// owner/name for a GitHub address, whichever way it is written.
+pub fn repo_of(url: str) -> Option<str> {
+    let low = std.text.ascii_lower_str(url)
+    let from: u64 = 0
+    while (try low.find_from("github.com", from)).ok() is .Some(at) {
+        from = at + 1
+        let start = at + 10
+        if start >= url.len() || (url.byte(start) != '/' && url.byte(start) != ':') { continue }
+        let slash = url.find_from("/", start + 1) ?? url.len()
+        if slash >= url.len() || !all_name(url[start + 1..slash]) { continue }
+        let end = if url.len() > slash + 2 && url.ends_with("/") { url.len() - 1 } else { url.len() }
+        if !all_name(url[slash + 1..end]) { continue }
+        let name_end = if end - slash > 5 && low[..end].ends_with(".git") { end - 4 } else { end }
+        return .Some(url[start + 1..name_end].clone())
+    }
+    .None
+}
+
+/// Blood's own packages live at pkg/NAME, whatever a project chooses to call them.
+priv fn official(move name: str, path: Option<str>) -> str {
+    let .Some(p) = path else { return name }
+    if !p.starts_with("pkg/") || p.len() == 4 || p.contains("\n") { return name }
+    let end = if p.len() > 5 && p.ends_with("/") { p.len() - 1 } else { p.len() }
+    let inner = p[4..end].clone()
+    inner.replace("/", ".")
+}
+
+/// A dependency that is fetched with git: one of Blood's own when it comes from Blood's repo.
+priv fn from_git(move name: str, url: Option<str>, path: Option<str>) -> Dep {
+    let repo = repo_of(url ?? "")
+    if repo is .Some(r) {
+        if std.text.eq_ignore_ascii_case(r, OFFICIAL) { return Dep { name: official(move name, path), from: .Blood } }
+    }
+    Dep { name, from: .Git, repo }
+}
+
+pub fn read_manifest(text: str) -> Manifest {
+    let src = if utf16_len(text) > LONGEST { "" } else { strip_comments(text) }
+    let whole = first_block(src, "Package") ?? first_block(src, "Workspace") ?? (0, 0)
+    let body: view str = src[whole.0..whole.1]
+    let flat = top(body)
+    let deps: Vec<Dep> = []
+    for at in blocks(body, "Dep") {
+        let d: view str = body[at.0..at.1]
+        let .Some(name) = field(top(d), "name") else { continue }
+        if first_block(d, "Git") is .Some(git) {
+            let g: view str = d[git.0..git.1]
+            deps.push(from_git(move name, field(g, "url"), field(g, "path")))
+        } else {
+            deps.push(Dep { name, from: if says_blood(d) { .Blood } else { .Local } })
+        }
+    }
+    Manifest {
+        name: field(flat, "name"),
+        toolchain: field(flat, "toolchain"),
+        entry: after_key(flat, "entry", 0) is .Some(_),
+        deps,
+        members: list_of(body, "members"),
+    }
+}
+
+/// The packages in a lockfile that no other package in it asked for: the ones the project chose itself.
+pub fn read_lock(text: str) -> Vec<Dep> {
+    let src = strip_comments(text)
+    let all = blocks(src, "LockedDep")
+    let asked: Set<str> = Set.new()
+    for at in all {
+        for name in list_of(src[at.0..at.1], "deps") { let _ = asked.insert(name.clone()) }
+    }
+    let out: Vec<Dep> = []
+    for at in all {
+        let flat = top(src[at.0..at.1])
+        let .Some(name) = field(flat, "name") else { continue }
+        if asked.contains(name) { continue }
+        out.push(from_git(move name, field(flat, "url"), field(flat, "path")))
+    }
+    out
+}
+
+/// The releases of Blood that a lockfile pins its packages to.
+pub fn locked_versions(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let from: u64 = 0
+    while (try text.find_from(OFFICIAL, from)).ok() is .Some(at) {
+        from = at + OFFICIAL.len()
+        let end = if std.text.matches_at(text, from, ".git") { from + 4 } else { from }
+        if end >= text.len() || text.byte(end) != '"' { continue }
+        // The tag stands a few lines below the address, never further.
+        let tag = text.find_from("refs/tags/v", end + 1) ?? text.len()
+        if tag > end + 121 { continue }
+        let start = tag + 11
+        let stop = text.find_from("\"", start) ?? start
+        if is_version(text[start..stop]) {
+            out.push(text[start..stop].clone())
+            from = stop + 1
+        }
+    }
+    out
+}
+
+/// Three numbers with dots between.
+pub fn is_version(s: str) -> bool {
+    let parts = s.split(".")
+    if parts.len() != 3 { return false }
+    for p in parts {
+        if p.is_empty() { return false }
+        for i in 0..p.len() {
+            if !std.text.is_ascii_digit(p.byte(i)) { return false }
+        }
+    }
+    true
+}

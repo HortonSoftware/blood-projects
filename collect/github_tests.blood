@@ -1,0 +1,138 @@
+/// Every answer here is made up: no test asks GitHub anything.
+namespace collect
+
+const FINE: str = r#"{"data":{"r0":{"name":"a"},"rateLimit":{"cost":2}}}"#
+
+@derive(std.Json, Eq, std.Show)
+priv struct Named { name: str }
+
+priv fn questions(n: u64) -> Vec<str> { ["ask(n$i)" for i in 0..n] }
+
+/// Every `n…` that is asked for, except those in `gone`.
+priv fn knows(n: u64, gone: Vec<u64>) -> Vec<(Vec<str>, str)> {
+    [(["ask(n$i)"], "{\"name\":\"n$i\"}") for i in 0..n if !gone.contains(i)]
+}
+
+const SMALL: Shape = Shape { size: 4, width: 2, tries: 2, last_tries: 3 }
+
+test "a pause is as long as retry-after says, and costs no try" {
+    provide {
+        std.sys.Clock.Test, std.sys.Stdio.Null, GitHub.Patient,
+        Wire.World(World { first: [says_with(429, [("retry-after", "90")], "")] }),
+    } {
+        assert GitHub.ask("q", 1) is .Ok(_)
+        assert Sent.count() == 2
+        assert now_ms() >= 90_000 && now_ms() < 92_000
+        assert GitHub.spent() == 1
+    }
+}
+
+test "with no points left, the pause lasts until they are back" {
+    provide {
+        std.sys.Clock.Test, std.sys.Stdio.Null, GitHub.Patient,
+        Wire.World(World { first: [says_with(403, [("x-ratelimit-remaining", "0"), ("x-ratelimit-reset", "1000")], "")] }),
+    } {
+        assert GitHub.ask("q", 1) is .Ok(_)
+        assert now_ms() >= 1_005_000 && now_ms() < 1_007_000
+    }
+}
+
+test "a pause without a time is a minute" {
+    let none: Map<str, str> = Map.new()
+    assert pause_seconds(none, 5000) == 60
+    none.insert("x-ratelimit-reset", "9000")
+    assert pause_seconds(none, 5000) == 60
+    none.insert("x-ratelimit-remaining", "0")
+    assert pause_seconds(none, 5000) == 4005
+    assert pause_seconds(none, 8999) == 60
+}
+
+test "a limit that comes with status 200 is a limit" {
+    assert judge(says(200, r#"{"errors":[{"type":"RATE_LIMITED","message":"API rate limit exceeded"}]}"#)) == .SlowDown
+    assert judge(says(200, r#"{"message":"You have exceeded a secondary rate limit"}"#)) == .SlowDown
+    // A project may write about limits. That is no reason to stop.
+    assert judge(says(200, r#"{"data":{"r0":{"description":"What to do when RATE_LIMITED: secondary rate limit"}}}"#)) == .Whole(0)
+}
+
+test "one request that is told to wait makes all of them wait" {
+    provide {
+        std.sys.Clock.Test, std.sys.Stdio.Null, std.tasks.Tasks.Deterministic, GitHub.Patient,
+        Wire.World(World { first: [says_with(429, [("retry-after", "60")], "")], known: knows(8, []) }),
+    } {
+        let all: Gathered<Named> = gather(questions(8), "", SMALL)
+        assert all.got.len() == 8 && !all.throttled
+        // Two requests of four, and the one that was refused, whole again: nothing was split.
+        assert Sent.count() == 3
+        assert now_ms() >= 60_000
+    }
+}
+
+test "GitHub refusing for good stops the run, and never splits a request" {
+    provide {
+        std.sys.Clock.Test, std.sys.Stdio.Null, std.tasks.Tasks.Deterministic, GitHub.Patient,
+        Wire.World(World { whole: [("", says(403, ""))] }),
+    } {
+        let all: Gathered<Named> = gather(questions(4), "", SMALL)
+        assert all.throttled
+        assert all.got.is_empty() && all.lost.is_empty()
+        assert Sent.count() == MOST_PAUSES + 1
+        for q in Sent.queries() { assert q.contains("r3:") }
+        // Whoever asks after that is not sent out at all.
+        assert GitHub.ask("q", 4) == .Err(.Throttled)
+        assert Sent.count() == MOST_PAUSES + 1
+    }
+}
+
+test "an answer with a part missing is a failure, but a repo that is gone is not" {
+    assert judge(says(200, r#"{"data":{"r0":null},"errors":[{"type":"NOT_FOUND","message":"no"},{"type":"FORBIDDEN","message":"no"}]}"#)) == .Whole(0)
+    assert judge(says(200, r#"{"data":{"r0":null},"errors":[{"type":"NOT_FOUND","message":"no"},{"message":"timedout"}]}"#)) == .Bad("timedout")
+    assert judge(says(200, r#"{"data":null}"#)) is .Bad(_)
+    assert judge(says(200, r#"{"data":{"r0":{"name":"cut o"#)) is .Bad(_)
+    assert judge(says(502, "<html>")) is .Bad(_)
+    assert judge(no_answer("no answer in 45 seconds")) == .Bad("no answer in 45 seconds")
+}
+
+test "a failure is tried again, a little later each time" {
+    provide { std.sys.Clock.Test, std.sys.Stdio.Null, GitHub.Patient, Wire.World(World { first: [says(502, ""), says(502, "")] }) } {
+        assert GitHub.ask("q", 3) is .Ok(_)
+        assert now_ms() == 4500
+        assert Sent.count() == 3
+    }
+    provide { std.sys.Clock.Test, std.sys.Stdio.Null, GitHub.Patient, Wire.World(World { whole: [("", says(502, "bad gateway"))] }) } {
+        assert GitHub.ask("q", 2) == .Err(.Failed("502 bad gateway"))
+        assert Sent.count() == 2
+    }
+}
+
+test "a request that fails is halved until only the bad question is left" {
+    provide {
+        std.sys.Clock.Test, std.sys.Stdio.Null, std.tasks.Tasks.Deterministic, GitHub.Patient,
+        Wire.World(World { whole: [("r5:", says(502, ""))], known: knows(8, [2]) }),
+    } {
+        let all: Gathered<Named> = gather(questions(8), "", SMALL)
+        assert all.got.len() == 7
+        for a in all.got {
+            if a.0 == 2 { assert a.1 is .None } else { assert a.1 == .Some(Named { name: "n${a.0}" }) }
+        }
+        assert all.lost.len() == 1 && all.lost[0].at == 5
+    }
+}
+
+test "an answer that leaves a question out is no answer" {
+    provide {
+        std.sys.Clock.Test, std.sys.Stdio.Null, std.tasks.Tasks.Deterministic, GitHub.Patient,
+        Wire.World(World { whole: [("r1:", says(200, FINE))], known: knows(2, []) }),
+    } {
+        let all: Gathered<Named> = gather(questions(2), "", SMALL)
+        assert all.got.len() == 1 && all.lost.len() == 1
+    }
+}
+
+test "reads what gh prints" {
+    let a = parse_answer("HTTP/2.0 200 OK\r\nX-Ratelimit-Remaining: 4999\r\nDate: Mon, 01 Jan\r\n\r\n{\"data\":1}\n\nrest")
+    assert a.status == 200
+    assert header(a.headers, "x-ratelimit-remaining") == "4999"
+    assert a.body == "{\"data\":1}\n\nrest"
+    assert parse_answer("gh: something else").status == 0
+    assert parse_answer("").status == 0
+}

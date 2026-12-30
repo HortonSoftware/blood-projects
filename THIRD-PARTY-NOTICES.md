@@ -31,7 +31,7 @@ SOFTWARE.
 
 ## Blood
 
-Parts of Blood's standard library and of its package `motion` are compiled into `docs/page.wasm`.
+Parts of Blood's standard library and of its package `motion` are compiled into `docs/page.wasm`. The collector uses its package `regex`.
 
 ```
 MIT License

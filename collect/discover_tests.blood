@@ -1,0 +1,82 @@
+namespace collect
+
+priv fn page_json(count: u64, names: Vec<(str, str)>, next: str) -> str {
+    let nodes = ["{\"nameWithOwner\":\"${n.0}\",\"visibility\":\"${n.1}\"}" for n in names]
+    let more = if next.is_empty() { "\"hasNextPage\":false,\"endCursor\":null" } else { "\"hasNextPage\":true,\"endCursor\":\"$next\"" }
+    "{\"data\":{\"search\":{\"repositoryCount\":$count,\"pageInfo\":{$more},\"nodes\":[${std.text.join(nodes, ",")}]},\"rateLimit\":{\"cost\":1}}}"
+}
+
+priv fn a_day() -> Search { Search { term: "topic:x", made: .Within { from: 1_797_120_000, to: 1_797_206_399 } } }
+
+test "every term is asked for each day since launch and one more, and only the plain ones before it" {
+    let all = searches("2026-12-13")?
+    // Three days for nine terms, and three terms from before.
+    assert all.len() == 9 * 3 + 3
+    assert created(all[0].made) == "<2026-12-12"
+    assert created(all[1].made) == "2026-12-12"
+    assert created(all[3].made) == "2026-12-14"
+}
+
+test "a day is cut in two halves that leave out no second and share none" {
+    let day: Made = .Within { from: 1_797_120_000, to: 1_797_206_399 }
+    let .Some((a, b)) = halves(day) else { fail Stop { why: "not cut" } }
+    assert created(a) == "2026-12-13T00:00:00Z..2026-12-13T11:59:59Z"
+    assert created(b) == "2026-12-13T12:00:00Z..2026-12-13T23:59:59Z"
+    assert halves(.Within { from: 0, to: 60 }) is .None
+    assert halves(.BeforeLaunch) is .None
+}
+
+test "a search with over 1,000 results is cut until each part has fewer" {
+    provide {
+        std.sys.Clock.Test, std.sys.Stdio.Null, GitHub.Patient,
+        Wire.World(World { whole: [
+            ("created:2026-12-13 ", says(200, page_json(1500, [("a/lost", "PUBLIC")], ""))),
+            ("T00:00:00Z..2026-12-13T11", says(200, page_json(1001, [("a/lost", "PUBLIC")], ""))),
+            ("T00:00:00Z..2026-12-13T05", says(200, page_json(600, [("a/one", "PUBLIC")], ""))),
+            ("T06:00:00Z..2026-12-13T11", says(200, page_json(401, [("a/two", "PUBLIC")], ""))),
+            ("T12:00:00Z..2026-12-13T23", says(200, page_json(499, [("a/three", "PUBLIC")], ""))),
+        ] }),
+    } {
+        assert run_search(a_day()) == .Ok(["a/one", "a/two", "a/three"])
+        assert Sent.count() == 5
+    }
+}
+
+test "a search is read to its last page, and private repos are left out" {
+    provide {
+        std.sys.Clock.Test, std.sys.Stdio.Null, GitHub.Patient,
+        Wire.World(World { first: [
+            says(200, page_json(3, [("a/one", "PUBLIC"), ("a/secret", "PRIVATE")], "abc")),
+            says(200, page_json(3, [("a/two", "PUBLIC")], "")),
+        ] }),
+    } {
+        assert run_search(a_day()) == .Ok(["a/one", "a/two"])
+        let asked = Sent.queries()
+        assert asked[0].contains("is:public") && !asked[0].contains("after:")
+        assert asked[1].contains("after:\"abc\"")
+    }
+}
+
+test "a search that can't be read ends the run" {
+    provide {
+        std.sys.Clock.Test, std.sys.Stdio.Null, std.tasks.Tasks.Deterministic, GitHub.Patient,
+        Wire.World(World { whole: [("topic:bloodui created:2026-12-13", says(502, "")), ("", says(200, page_json(0, [], "")))] }),
+    } {
+        assert (try from_search("2026-12-13")) is .Err(_)
+    }
+}
+
+test "a repo that several searches find is listed once, with all of them" {
+    provide {
+        std.sys.Clock.Test, std.sys.Stdio.Null, std.tasks.Tasks.Deterministic, GitHub.Patient,
+        Wire.World(World { whole: [
+            ("topic:blood created:2026-12-12", says(200, page_json(1, [("a/b", "PUBLIC")], ""))),
+            ("topic:bloodui created:2026-12-12", says(200, page_json(1, [("a/b", "PUBLIC")], ""))),
+            ("", says(200, page_json(0, [], ""))),
+        ] }),
+    } {
+        let found = from_search("2026-12-12")?
+        assert found.len() == 1
+        assert found[0].name == "a/b" && found[0].terms == ["topic:blood", "topic:bloodui"]
+    }
+}

@@ -1,0 +1,147 @@
+namespace collect
+
+priv fn a_repo(name: str) -> Repo {
+    Repo {
+        name_with_owner: name.clone(), visibility: "PUBLIC", stargazer_count: 0, fork_count: 0, created_at: "2026-12-20T10:00:00Z",
+        is_archived: false, is_fork: false, is_empty: false, owner: Owner { kind: "User" }, repository_topics: Topics {},
+        pkg: .Some(Text { text: .Some("Package { name: \"x\" }") }), asked: name.clone(),
+    }
+}
+
+priv fn a_raw(repos: Vec<Repo>) -> Raw {
+    Raw { captured_at: "2026-12-30T00:00:00.000Z", watch_captured_at: "", failed: [], missed: [], unlisted: [], repos: repos.clone() }
+}
+
+priv fn shares(name: str, born: str, with: str, lines: u64) -> Repo {
+    let r = a_repo(name)
+    let s = seed_of(name, born)
+    s.shared_lines = lines
+    s.shared_with = .Some(with.clone())
+    r.seed = .Some(s)
+    r
+}
+
+priv fn uses(name: str, other: str) -> Repo {
+    let r = a_repo(name)
+    r.pkg = .Some(Text { text: .Some("Package { deps: [Dep { name: \"d\", source: .Git { url: \"https://github.com/$other\" } }] }") })
+    r
+}
+
+test "a copy is the younger of two repos that share over 60% of their lines" {
+    let built = build(a_raw([
+        shares("a/first", "2026-12-13T00:00:00Z", "b/second", 90),
+        shares("b/second", "2026-12-14T00:00:00Z", "A/First", 90),
+        shares("c/third", "2026-12-15T00:00:00Z", "a/first", 60),
+        shares("d/compiler", "2026-12-01T00:00:00Z", "anomalyco/blood", 61),
+        shares("e/unknown", "2026-12-15T00:00:00Z", "not/listed", 90),
+    ]))?
+    assert [(r.name.clone(), r.copy is .Some(_)) for r in built.site.projects] == [
+        ("a/first", false), ("b/second", true), ("c/third", false), ("d/compiler", true), ("e/unknown", false),
+    ]
+}
+
+test "used by counts a renamed repo by its new name, and no forks, copies or itself" {
+    let renamed = a_repo("a/new")
+    renamed.asked = "a/Old"
+    let fork = uses("d/fork", "a/new")
+    fork.is_fork = true
+    let copy = uses("e/copy", "a/new")
+    copy.seed = shares("e/copy", "2026-12-15T00:00:00Z", "anomalyco/blood", 100).seed
+    let built = build(a_raw([renamed, uses("b/one", "a/old"), uses("c/two", "A/NEW.git"), fork, copy, uses("f/self", "F/Self")]))?
+    let rows = built.site.projects
+    assert rows[0].name == "a/new" && rows[0].used_by == ["b/one", "c/two"]
+    assert rows[1].community == ["a/new"]
+    assert rows[5].community.is_empty()
+}
+
+test "private repos and the compiler are left out" {
+    let hidden = a_repo("a/secret")
+    hidden.visibility = "PRIVATE"
+    let built = build(a_raw([hidden, a_repo("Anomalyco/Blood"), a_repo("a/open")]))?
+    assert [r.name.clone() for r in built.site.projects] == ["a/open"]
+    assert built.why.compiler == 1
+}
+
+test "a repo is listed for a manifest, a count or a file, and else for nothing" {
+    let bare = a_repo("a/bare")
+    bare.pkg = .None
+    let unread = bare.clone()
+    unread.name_with_owner = "a/Unread"
+    let nested = bare.clone()
+    nested.nested.insert("app/package.blood", "Package {}")
+    let counted = bare.clone()
+    counted.seed = .Some(seed_of("a/bare", "2026-12-20T00:00:00Z"))
+    let seen = bare.clone()
+    seen.tree = .Some(std.json.decode<Tree>(r#"{"entries":[{"name":"src","type":"tree","object":{"entries":[{"name":"a.blood","type":"blob"}]}}]}"#)?)
+    let raw = a_raw([bare, unread, nested, counted, seen])
+    raw.unlisted = ["a/unread"]
+    let w = build(raw)?.why
+    assert w == Why { nested_manifest: 1, counted_files: 1, seen_files: 1, no_blood: 1, unread: 1 }
+}
+
+test "what is empty is left out, but stars and the share of Blood keep their 0" {
+    let r = a_repo("a/b")
+    let s = seed_of("a/b", "2026-12-20T00:00:00Z")
+    s.blood_share = 0.004
+    s.code_lines = 0
+    r.seed = .Some(s)
+    let site = build(a_raw([r, a_repo("a/c")]))?.site
+    assert std.json.encode(site.projects[0]) == r#"{"n":"a/b","s":0,"c":"2026-12-20","w":0}"#
+    assert std.json.encode(site.projects[1]) == r#"{"n":"a/c","s":0,"c":"2026-12-20"}"#
+}
+
+test "the newest version wins, from manifests and the lockfile, by number and not by letters" {
+    let r = a_repo("a/b")
+    r.pkg = .Some(Text { text: .Some("Package { toolchain: \"0.0.9\" }") })
+    r.nested.insert("x/package.blood", "Package { toolchain: \"0.0.28\" }")
+    r.lock = .Some(Text { text: .Some("LockedDep { name: \"ui\" url: \"https://github.com/anomalyco/blood.git\" ref: \"refs/tags/v0.0.10\" path: \"pkg/ui\" }") })
+    let row = build(a_raw([r]))?.site.projects[0].clone()
+    assert row.version == "0.0.28"
+    assert row.packages == ["ui"]
+}
+
+test "sorts by stars, then by name as people do" {
+    let starred = a_repo("z/z")
+    starred.stargazer_count = 5
+    let built = build(a_raw([a_repo("b/a"), a_repo("a-b/c"), a_repo("A/b"), a_repo("a/B"), a_repo("a/b_1"), starred]))?
+    assert [r.name.clone() for r in built.site.projects] == ["z/z", "a-b/c", "a/B", "A/b", "a/b_1", "b/a"]
+    assert by_name("a/b", "A/b") is .Less && by_name("a/b", "a/B") is .Less && by_name("a/b", "A/a") is .Greater
+}
+
+test "cleans what people write" {
+    assert clean("  a\u{202E}b\n\tc\u{200B} ") == "a b c"
+    assert web("example.com/a b") == "https://example.com/a%20b"
+    assert web("HTTP://Example.com") == "http://example.com/"
+    assert web("javascript:alert(1)") == "" && web("localhost") == "" && web("") == ""
+}
+
+test "a list with holes, or one that shrank, is not written" {
+    assert !is_worse(1, 100, 100, 100)
+    assert is_worse(2, 100, 100, 100)
+    assert !is_worse(0, 100, 90, 100)
+    assert is_worse(0, 100, 89, 100)
+    let files = Files { raw: "raw.json", site: "site.json" }
+    provide { std.sys.MemFs, std.sys.Stdio.Null } {
+        let raw = a_raw([a_repo("a/b")])
+        write_file(files.raw, std.json.encode(raw))?
+        write_site(files, BuildOptions { report: true, force: false, only: false })?
+        let good = std.sys.Fs.read_text(files.site)?
+        raw.repos = [a_repo("a/c")]
+        raw.missed = ["a/c app/package.blood"]
+        write_file(files.raw, std.json.encode(raw))?
+        assert (try write_site(files, BuildOptions { report: false, force: false, only: false })) is .Err(_)
+        assert std.sys.Fs.read_text(files.site)? == good
+        write_site(files, BuildOptions { report: false, force: true, only: false })?
+        assert std.sys.Fs.read_text(files.site)? != good
+    }
+}
+
+test "comparing finds what changed, came and went, and nothing else" {
+    provide { std.sys.MemFs, std.sys.Stdio.Null } {
+        write_file("a.json", r#"{"p":[{"n":"a","s":1.0,"t":["x"]},{"n":"b"}]}"#)?
+        write_file("b.json", r#"{"p":[{"s":1,"n":"a","t":["x"]},{"n":"b"}]}"#)?
+        write_file("c.json", r#"{"p":[{"n":"a","s":2,"h":"new"},{"n":"b"},{"n":"c"}]}"#)?
+        assert compare_files("a.json", "b.json")? == 0
+        assert compare_files("a.json", "c.json")? == 4
+    }
+}

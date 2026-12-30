@@ -1,0 +1,100 @@
+/// The commands. Run them from the root of the repo: `blood run collect.main -- refresh`.
+namespace collect
+
+/// Read GitHub from the start, then build the site's list and print a report.
+@derive(Copy, cli.Command)
+pub struct RefreshOptions {
+    /// Write the list even when much could not be read
+    pub force: bool
+}
+
+/// Read GitHub into .cache/raw.json, going on from the last finished stage.
+@derive(cli.Command)
+pub struct FetchOptions {
+    /// Start over instead
+    pub fresh: bool
+    /// Read only these repos, into .cache/only
+    @cli.Command(value_name: "OWNER/NAME,…")
+    pub only: Option<str>
+}
+
+/// Build docs/projects.json from what was read.
+@derive(Copy, cli.Command)
+pub struct BuildOptions {
+    /// Print what to look over by eye before the list goes out
+    pub report: bool
+    /// Write the list even when much could not be read
+    pub force: bool
+    /// Build what `fetch --only` read, next to it, and leave the site's list alone
+    pub only: bool
+}
+
+/// Compare two lists, field by field.
+@derive(cli.Command)
+pub struct CompareOptions {
+    @cli.Command(positional: true)
+    pub old: str
+    @cli.Command(positional: true)
+    pub new: str
+}
+
+/// The list of Blood projects: reads GitHub and writes docs/projects.json.
+@derive(cli.Command)
+pub enum Command {
+    Refresh(RefreshOptions)
+    Fetch(FetchOptions)
+    Build(BuildOptions)
+    Compare(CompareOptions)
+}
+
+priv fn run(command: Command) needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock, GitHub, Lists, std.tasks.Tasks } fails { Stop } {
+    match command {
+        .Refresh(o) => {
+            check_login()?
+            fetch(FetchPlan { folder: ".cache", fresh: true })?
+            write_site(files_for(false), BuildOptions { report: true, force: o.force, only: false })?
+        }
+        .Fetch(o) => {
+            let only = names_in(o.only ?? "")?
+            check_login()?
+            fetch(FetchPlan { folder: if only.is_empty() { ".cache" } else { ".cache/only" }, fresh: o.fresh, only })?
+        }
+        .Build(o) => write_site(files_for(o.only), o)?
+        .Compare(o) => {
+            let n = compare_files(o.old, o.new)?
+            if n > 0 { fail Stop { why: "$n differences" } }
+            say("0 differences")
+        }
+    }
+}
+
+/// A small try has a folder of its own, so it can't take the place of a full read.
+priv fn files_for(only: bool) -> Files {
+    if only { Files { raw: ".cache/only/raw.json", site: ".cache/only/projects.json" } } else { Files { raw: ".cache/raw.json", site: "docs/projects.json" } }
+}
+
+/// The names in "owner/name,owner/name".
+priv fn names_in(list: str) -> Vec<str> fails { Stop } {
+    let out: Vec<str> = []
+    for part in list.split(",") {
+        let name = part.trim().clone()
+        if name.is_empty() { continue }
+        let halves = name.split("/")
+        if halves.len() != 2 || !all_name(halves[0]) || !all_name(halves[1]) { fail Stop { why: "$name is not owner/name" } }
+        out.push(name)
+    }
+    out
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.PoolTasks, Wire.Gh, GitHub.Patient, Lists.Curl } {
+        let command = cli.try_parse_env_as<Command>("collect", "") catch { u => return cli.report(move u) }
+        try { run(command)? } catch {
+            Stop { why } => {
+                say(why)
+                return 1
+            }
+        }
+        0
+    }
+}

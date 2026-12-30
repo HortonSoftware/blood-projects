@@ -1,0 +1,428 @@
+/// Turns `.cache/raw.json` into `docs/projects.json`, the only data the site loads.
+namespace collect
+
+/// One project as the page reads it: short names and nothing empty, so the file stays small.
+/// Numbers that may be left out are absent when they are 0, but stars and the share of Blood keep their 0.
+@derive(std.Json)
+pub struct Row {
+    @std.Json(rename: "n")
+    pub name: str
+    @std.Json(rename: "d", omit_empty: true)
+    pub description: str = ""
+    @std.Json(rename: "s")
+    pub stars: u64
+    @std.Json(rename: "f", omit_empty: true)
+    pub forks: Option<u64> = .None
+    @std.Json(rename: "c")
+    pub created: str
+    @std.Json(rename: "p", omit_empty: true)
+    pub pushed: str = ""
+    @std.Json(rename: "l", omit_empty: true)
+    pub licence: str = ""
+    @std.Json(rename: "t", omit_empty: true)
+    pub topics: Vec<str> = []
+    @std.Json(rename: "h", omit_empty: true)
+    pub home: str = ""
+    @std.Json(rename: "k", omit_empty: true)
+    pub kinds: Vec<str> = []
+    /// Blood's own packages that it uses.
+    @std.Json(rename: "u", omit_empty: true)
+    pub packages: Vec<str> = []
+    /// Other people's packages that it uses.
+    @std.Json(rename: "x", omit_empty: true)
+    pub community: Vec<str> = []
+    @std.Json(rename: "v", omit_empty: true)
+    pub version: str = ""
+    /// The share of Blood, in percent.
+    @std.Json(rename: "w", omit_empty: true)
+    pub share: Option<u64> = .None
+    @std.Json(rename: "i", omit_empty: true)
+    pub code_lines: Option<u64> = .None
+    @std.Json(rename: "r", omit_empty: true)
+    pub release: Option<Released> = .None
+    @std.Json(rename: "o", omit_empty: true)
+    pub organization: Option<u64> = .None
+    @std.Json(rename: "a", omit_empty: true)
+    pub archived: Option<u64> = .None
+    @std.Json(rename: "y", omit_empty: true)
+    pub fork: Option<u64> = .None
+    @std.Json(rename: "z", omit_empty: true)
+    pub copy: Option<u64> = .None
+    /// What it is a fork of.
+    @std.Json(rename: "e", omit_empty: true)
+    pub parent: str = ""
+    @std.Json(rename: "g", omit_empty: true)
+    pub used_by: Vec<str> = []
+}
+
+@derive(std.Json)
+pub struct Released {
+    @std.Json(rename: "t")
+    pub tag: str
+    @std.Json(rename: "d", omit_empty: true)
+    pub day: str = ""
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct Site {
+    pub captured_at: str
+    /// Short name and label, in the order of the filter.
+    pub kinds: Vec<Vec<str>>
+    pub projects: Vec<Row>
+}
+
+/// How many repos were listed for which reason, and how many were left out.
+@derive(Copy, Eq, std.Show)
+pub struct Why {
+    pub root_manifest: u64 = 0
+    pub nested_manifest: u64 = 0
+    pub counted_files: u64 = 0
+    pub seen_files: u64 = 0
+    pub no_blood: u64 = 0
+    pub unread: u64 = 0
+    pub compiler: u64 = 0
+}
+
+pub struct Built {
+    pub site: Site
+    pub why: Why
+}
+
+/// One space for every run of spaces, control characters and marks that turn or hide text.
+priv fn clean(s: str) -> str {
+    let out = ""
+    let gap = false
+    for c in s.chars() {
+        let code: u32 = c
+        if hides(code) {
+            gap = true
+            continue
+        }
+        if gap && !out.is_empty() { out.push(" ") }
+        gap = false
+        std.text.push_scalar(mut out, code)
+    }
+    out
+}
+
+priv fn hides(c: u32) -> bool {
+    c <= 0x20 || c == 0x7F || c == 0xA0 || c == 0x1680 || (c >= 0x2000 && c <= 0x200F) || (c >= 0x2028 && c <= 0x202F) ||
+        c == 0x205F || (c >= 0x2060 && c <= 0x2069) || c == 0x3000 || c == 0xFEFF
+}
+
+/// A web address that is safe to link to, or `""`.
+priv fn web(s: str) -> str {
+    if s.is_empty() { return "" }
+    let low = std.text.ascii_lower_str(s)
+    let full = if low.starts_with("http://") || low.starts_with("https://") { s.clone() } else { "https://$s" }
+    let u = std.url.parse(full) catch { std.Malformed { .. } => return "" }
+    if (u.scheme == "http" || u.scheme == "https") && u.host.contains(".") { u.href() } else { "" }
+}
+
+priv fn head(s: str, n: u64) -> str { s[..std.num.min(n, s.len())].clone() }
+
+priv fn some(n: u64) -> Option<u64> { if n == 0 { .None } else { .Some(n) } }
+
+priv fn flag(on: bool) -> Option<u64> { if on { .Some(1) } else { .None } }
+
+/// "0.0.28" as a number that grows with the version.
+priv fn version_rank(v: str) -> f64 {
+    let rank: f64 = 0.0
+    for part in v.split(".") { rank = rank * 1000.0 + (std.num.parse_f64(part) ?? 0.0) }
+    rank
+}
+
+priv fn newest(versions: Vec<str>) -> str {
+    let best = ""
+    let rank = -1.0
+    for v in versions {
+        let r = version_rank(v)
+        if r > rank {
+            best = v.clone()
+            rank = r
+        }
+    }
+    best
+}
+
+/// Where a letter of a repo's name stands when people sort names: marks, then digits, then letters of either case.
+priv fn letter_rank(b: u8) -> u64 {
+    match b {
+        '_' => 1
+        '-' => 2
+        '.' => 3
+        '/' => 4
+        _ => std.text.ascii_lower(b).to_u64() + 10
+    }
+}
+
+/// Names in the order people expect: case only decides between names that are otherwise the same, small letters first.
+pub fn by_name(a: str, b: str) -> Ordering {
+    let n = std.num.min(a.len(), b.len())
+    for i in 0..n {
+        let c = letter_rank(a.byte(i)).cmp(letter_rank(b.byte(i)))
+        if !(c is .Equal) { return c }
+    }
+    let c = a.len().cmp(b.len())
+    if !(c is .Equal) { return c }
+    for i in 0..n {
+        if a.byte(i) != b.byte(i) { return b.byte(i).cmp(a.byte(i)) }
+    }
+    .Equal
+}
+
+/// The texts of `all` in order, each once.
+priv fn once(move all: Vec<str>) -> Vec<str> {
+    let seen: Set<str> = Set.new()
+    let out: Vec<str> = []
+    for s in all {
+        if seen.insert(s.clone()) { out.push(s.clone()) }
+    }
+    out.sort_by { a, b => std.text.cmp(a, b) }
+    out
+}
+
+/// When each repo that Blood Watch counted was made, by its name in small letters.
+priv fn births(repos: [Repo]) -> Map<str, str> {
+    let out: Map<str, str> = Map.new()
+    for r in repos {
+        if r.seed is .Some(s) { out.insert(std.text.ascii_lower_str(s.name), s.created_at.clone()) }
+    }
+    out
+}
+
+/// A copy is the younger of two repos that share most of their lines. Blood Watch's number runs both ways.
+priv fn is_copy(seed: Option<Seed>, born: Map<str, str>) -> bool {
+    let .Some(s) = seed else { return false }
+    if s.shared_lines.to_f64() / std.num.max(1, s.lines).to_f64() <= 0.6 { return false }
+    let .Some(with) = s.shared_with else { return false }
+    let other = std.text.ascii_lower_str(with)
+    if other == OFFICIAL { return true }
+    let .Some(when) = born.get_view(other) else { return false }
+    std.text.cmp(when, s.created_at) is .Less
+}
+
+/// Whether a file of Blood stands in the top two levels of folders.
+priv fn shows_blood(tree: Option<Tree>) -> bool {
+    let .Some(t) = tree else { return false }
+    for e in t.entries {
+        if e.kind == "blob" && e.name.ends_with(".blood") { return true }
+        if e.object is .Some(folder) {
+            for x in folder.entries {
+                if x.kind == "blob" && x.name.ends_with(".blood") { return true }
+            }
+        }
+    }
+    false
+}
+
+priv fn is_own_topic(t: str) -> bool { t == "blood" || t == "bloodlang" || t == "blood-lang" || t == "blood-language" }
+
+/// The licence's short name, or "Other" for one that has none.
+priv fn licence_of(r: Repo) -> str {
+    let .Some(l) = r.license_info else { return "" }
+    let id = (l.spdx_id ?? "").clone()
+    if id.is_empty() || id == "NOASSERTION" { "Other" } else { id }
+}
+
+/// Counts why `r` is listed, or why not. Answers whether it is.
+priv fn is_listed(r: Repo, unlisted: Set<str>, mut why: Why) -> bool {
+    if !text_of(r.pkg).is_empty() || !text_of(r.ws).is_empty() {
+        why.root_manifest += 1
+        return true
+    }
+    if !r.nested.is_empty() {
+        why.nested_manifest += 1
+        return true
+    }
+    if r.seed is .Some(s) && s.files > 0 {
+        why.counted_files += 1
+        return true
+    }
+    if shows_blood(r.tree) {
+        why.seen_files += 1
+        return true
+    }
+    if unlisted.contains(std.text.ascii_lower_str(r.name_with_owner)) { why.unread += 1 } else { why.no_blood += 1 }
+    false
+}
+
+/// Makes the site's list out of what was read.
+pub fn build(raw: Raw) -> Built fails { Stop } {
+    let sorter = Sorter.new()?
+    let real: Map<str, str> = Map.new()
+    for r in raw.repos { real.insert(std.text.ascii_lower_str(r.name_with_owner), r.name_with_owner.clone()) }
+    // A renamed repo is still asked for by its old name in other people's manifests.
+    for r in raw.repos { real.insert(std.text.ascii_lower_str(r.asked), r.name_with_owner.clone()) }
+    let born = births(raw.repos)
+    let unlisted: Set<str> = Set.new()
+    for u in raw.unlisted { let _ = unlisted.insert(u.clone()) }
+
+    let why = Why {}
+    let used_by: Map<str, Vec<str>> = Map.new()
+    let rows: Vec<Row> = []
+    for r in raw.repos {
+        // The login may see private repos. This is the last of three places that keep public ones only.
+        if r.visibility != "PUBLIC" { continue }
+        if std.text.eq_ignore_ascii_case(r.name_with_owner, OFFICIAL) {
+            why.compiler += 1
+            continue
+        }
+        if !is_listed(r, unlisted, mut why) { continue }
+        let row = row_of(r, sorter, real, is_copy(r.seed, born))
+        if row.fork is .None && row.copy is .None {
+            for c in row.community { used_by.push_entry(c.clone(), row.name.clone()) }
+        }
+        rows.push(row)
+    }
+    for row in mut rows {
+        if used_by.get_view(row.name) is .Some(users) { row.used_by = once(users.to_owned()) }
+    }
+    rows.sort_by { a, b =>
+        let c = b.stars.cmp(a.stars)
+        if c is .Equal { by_name(a.name, b.name) } else { c }
+    }
+    let kinds: Vec<Vec<str>> = []
+    for k in kind_labels() { kinds.push([k.0.clone(), k.1.clone()]) }
+    Built { site: Site { captured_at: raw.captured_at.clone(), kinds, projects: rows }, why }
+}
+
+priv fn row_of(r: Repo, sorter: Sorter, real: Map<str, str>, copy: bool) -> Row {
+    let packages: Vec<str> = []
+    let community: Vec<str> = []
+    let versions: Vec<str> = []
+    let deps: Vec<Dep> = []
+    let texts: Vec<str> = [text_of(r.pkg).to_owned(), text_of(r.ws).to_owned()]
+    for text in r.nested.values_view() { texts.push(text.clone()) }
+    for text in texts {
+        if text.is_empty() { continue }
+        let m = read_manifest(text)
+        deps.append_move(move m.deps)
+        if m.toolchain is .Some(v) && is_version(v) { versions.push(v.clone()) }
+    }
+    let lock = text_of(r.lock)
+    deps.append_move(read_lock(lock))
+    versions.append_move(locked_versions(lock))
+    for d in deps {
+        // "ui" and "tls.io" live in the ui and tls packages.
+        if d.from is .Blood { packages.push(std.text.ascii_lower_str(d.name.split(".")[0])) }
+        if d.from is .Git && d.repo is .Some(repo) {
+            let name = real.lookup(std.text.ascii_lower_str(repo)) ?? repo.clone()
+            if !std.text.eq_ignore_ascii_case(name, r.name_with_owner) { community.push(name) }
+        }
+    }
+    let topics = [n.topic.name.clone() for n in r.repository_topics.nodes]
+    let description = clean(r.description ?? "")
+    let used = once(move packages)
+    let slash = r.name_with_owner.find("/") ?? 0
+    let kinds = sorter.kinds_of(Words {
+        name: r.name_with_owner[slash + 1..].clone(),
+        topics: topics.clone(),
+        description: description.clone(),
+        packages: used.clone(),
+    })
+    Row {
+        name: r.name_with_owner.clone(),
+        description,
+        stars: r.stargazer_count,
+        forks: some(r.fork_count),
+        created: head(r.created_at, 10),
+        pushed: if r.pushed_at is .Some(p) { "${head(p, 16)}Z" } else { "" },
+        licence: licence_of(r),
+        topics: topics.filter { t => !is_own_topic(t) },
+        home: web(r.homepage_url ?? ""),
+        kinds,
+        packages: used,
+        community: once(move community),
+        version: newest(versions),
+        share: if r.seed is .Some(s) { .Some((s.blood_share * 100.0 + 0.5).to_u64()) } else { .None },
+        code_lines: if r.seed is .Some(s) { some(s.code_lines) } else { .None },
+        release: if r.latest_release is .Some(l) { .Some(Released { tag: clean(l.tag_name), day: head(l.published_at ?? "", 10) }) } else { .None },
+        organization: flag(r.owner.kind == "Organization"),
+        archived: flag(r.is_archived),
+        fork: flag(r.is_fork),
+        copy: flag(copy),
+        parent: if r.parent is .Some(p) { p.name_with_owner.clone() } else { "" },
+    }
+}
+
+/// Whether so much could not be read, or so many projects are gone, that the old list is the better one.
+priv fn is_worse(lost: u64, read: u64, now: u64, before: u64) -> bool { lost * 100 > read || now * 10 < before * 9 }
+
+/// How many projects the list at `path` has; 0 when there is no list yet.
+priv fn count_projects(path: str) -> u64 needs { std.sys.Fs } fails { Stop } {
+    let there = std.sys.Fs.exists(path) catch { e => fail Stop { why: "$path: ${e.kind.message()}" } }
+    if !there { return 0 }
+    let site: Site = read_json(path)?
+    site.projects.len()
+}
+
+/// Which files a build reads and writes.
+pub struct Files {
+    pub raw: str
+    pub site: str
+}
+
+/// Builds the list and writes it, unless it is worse than the one that is there.
+pub fn write_site(files: Files, how: BuildOptions) needs { std.sys.Fs, std.sys.Stdio } fails { Stop } {
+    let raw: Raw = read_json(files.raw)?
+    let built = build(raw)?
+    let rows: [Row] = built.site.projects
+    // Never swap a good list for one with holes in it.
+    let lost = raw.failed.len() + raw.missed.len() + raw.unlisted.len()
+    say("could not read: ${raw.failed.len()} repos, ${raw.unlisted.len()} folder lists, ${raw.missed.len()} manifests")
+    let before = count_projects(files.site)?
+    if is_worse(lost, raw.repos.len(), rows.len(), before) && !how.force {
+        fail Stop { why: "Not written: $lost reads failed, and this run has ${rows.len()} projects against $before before. Run it again, or pass --force." }
+    }
+    let text = std.json.encode(built.site)
+    write_file(files.site, text)?
+    let w = built.why
+    say("manifest at the root ${w.root_manifest}, manifest in a folder ${w.nested_manifest}, Blood files counted by Blood Watch ${w.counted_files}, Blood files in the tree ${w.seen_files}")
+    say("left out: no Blood found ${w.no_blood}, folders could not be read ${w.unread}, the compiler itself ${w.compiler}")
+    let zipped = std.compress.gzip.compress_level(std.bytes.of_str(text), 6)
+    say("${rows.len()} projects, ${std.text.fmt_f64_fixed(text.len().to_f64() / 1e6, 2)} MB, ${zipped.len() / 1000} KB gzipped")
+    if how.report { say(report_of(built.site)) }
+}
+
+/// The most common of `all`, each with its count.
+priv fn most(all: Vec<str>, n: u64) -> str {
+    let counts: Map<str, u64> = Map.new()
+    for s in all { counts.insert(s.clone(), (counts.lookup(s) ?? 0) + 1) }
+    let pairs = counts.into_entries()
+    pairs.sort_by { a, b => b.1.cmp(a.1) }
+    std.text.join(["${p.0} ${p.1}" for p in pairs[..std.num.min(n, pairs.len())]], ", ")
+}
+
+priv fn tally(rows: [Row], is: Row -> bool) -> u64 {
+    let n: u64 = 0
+    for r in rows {
+        if is(r) { n += 1 }
+    }
+    n
+}
+
+/// What to look over by eye before the list goes out.
+priv fn report_of(site: Site) -> str {
+    let own = site.projects.filter { r => r.fork is .None && r.copy is .None }
+    let forks = tally(site.projects) { r => r.fork is .Some(_) }
+    let copies = tally(site.projects) { r => r.copy is .Some(_) }
+    let kindless = tally(own) { r => r.kinds.is_empty() }
+    let silent = tally(own) { r => r.description.is_empty() }
+    let lines: Vec<str> = ["own work: ${own.len()}, forks $forks, copies $copies, no kind $kindless, no description $silent"]
+    for k in site.kinds {
+        let n = tally(own) { r => r.kinds.contains(k[0]) }
+        lines.push("${k[0]}: $n")
+    }
+    let packages: Vec<str> = []
+    for r in own { packages.append_cloned(r.packages) }
+    lines.push("packages: ${most(packages, 40)}")
+    lines.push("versions: ${most([if r.version.is_empty() { "none" } else { r.version.clone() } for r in own], 40)}")
+    lines.push("licences: ${most([if r.licence.is_empty() { "none" } else { r.licence.clone() } for r in own], 12)}")
+    let used = own.filter { r => !r.used_by.is_empty() }
+    used.sort_by { a, b => b.used_by.len().cmp(a.used_by.len()) }
+    let users = ["${r.name} ${r.used_by.len()}" for r in used[..std.num.min(25, used.len())]]
+    lines.push("used by: ${std.text.join(users, ", ")}")
+    std.text.join(lines, "\n")
+}

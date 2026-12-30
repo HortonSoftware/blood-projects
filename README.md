@@ -20,24 +20,68 @@ projects that are under 10% Blood are in the data and hidden until you tick them
 Packages are the ones a project asks for itself: its root manifest, plus the entries of its `package.lock` that no other
 package pulled in. Without a lockfile, the manifests in its folders are read too. "Used by" counts the listed projects whose manifest or lockfile
 names that repository, without forks and copies. The type of project is worked out from its name, topics, description and
-packages by the word lists in `collect/kinds.ts`, so it is sometimes wrong.
+packages by the word lists in `collect/kinds.blood`, so it is sometimes wrong.
+
+## How it is made
+
+All of it is written in Blood 0.0.28, in four parts:
+
+- `collect/` reads GitHub and writes the list, `docs/projects.json`
+- `site/` is the page: it filters, sorts, counts and draws. Its look, fonts and icons are in `site/files/`
+- `rack/` draws the test tubes
+- `start/` builds the page into `docs/`, which GitHub Pages serves from `main`
+
+The page runs as WebAssembly on [blood-web](https://github.com/anomalyco/blood-web). The JavaScript in `site/files/js/` and
+`docs/js/` is blood-web's own loader, unchanged.
+
+## Build the page
+
+Needs [Blood](https://blood-lang.org/) 0.0.28 and `wasm-ld`, which comes with LLVM's linker (`brew install lld` on a Mac).
+From the root of the repo:
+
+```sh
+blood run start.main             # writes everything in docs/ except projects.json; -- --dev is faster and larger
+python3 -m http.server -d docs   # any web server will do; then open http://localhost:8000
+```
+
+Edit `site/` and `rack/`, not `docs/`. After a change there, build and commit `docs/` too. New data needs no build.
+
+Before a commit:
+
+```sh
+blood check
+blood lint
+blood test
+```
+
+If a build says `dlopen refused .../libLLVM.dylib`, put `BLOOD_CC=/usr/bin/clang` before the command.
 
 ## Refresh the data
 
-Needs [Bun](https://bun.sh) and a signed-in [GitHub CLI](https://cli.github.com).
+Needs Blood 0.0.28 and a signed-in [GitHub CLI](https://cli.github.com). From the root of the repo:
 
 ```sh
-bun run refresh   # reads GitHub, then writes docs/projects.json
-bun test collect
+blood run collect.main -- refresh   # reads GitHub, then writes docs/projects.json
 ```
 
-Commit `docs/projects.json` and push: GitHub Pages serves `docs/` from `main`. The refresh slows itself down when GitHub
-asks, and `bun collect/fetch.ts` without `--fresh` picks up from the last finished stage. If too much could not be read, the
-old list is kept.
+Commit `docs/projects.json` and push. The refresh slows itself down when GitHub
+asks. If too much could not be read, the old list is kept.
 
-The GitHub login may be able to see private repositories. `discover.ts`, `fetch.ts` and `build.ts` each keep public ones only.
+`refresh` is two steps, which also run by themselves:
+
+- `fetch` reads GitHub into `.cache/raw.json`. It goes on from the last finished stage of the past six hours; `--fresh`
+  starts over. `--only owner/name,owner/name` reads just those repositories, into `.cache/only`.
+- `build` writes the list from what was read. `--report` prints what to look over by eye, `--force` writes the list even
+  when much could not be read, and `--only` builds what `fetch --only` read, next to it.
+
+`blood run collect.main -- compare old.json new.json` prints what differs between two lists.
+
+GitHub is asked through `gh`, so no token passes through this program. Blood Watch's list is downloaded with `curl`, which
+macOS, Windows and most Linux systems have. The GitHub login may be able to see private repositories:
+`discover.blood`, `fetch.blood` and `build.blood` each keep public ones only.
 
 ## Credits
 
-Line counts, the share of Blood in each project, and part of the list come from Blood Watch (MIT). The typeface is Atkinson
-Hyperlegible Next (SIL Open Font License, `docs/fonts/OFL.txt`).
+Line counts, the share of Blood in each project, and part of the list come from Blood Watch (MIT). The page is built with
+blood-web (MIT) and set in OpenMono and Anton (SIL Open Font License). The licences are in
+[THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).

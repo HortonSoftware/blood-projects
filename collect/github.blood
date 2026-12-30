@@ -1,0 +1,344 @@
+/// Talks to GitHub through the signed-in `gh` CLI, so no token ever passes through here.
+namespace collect
+
+/// What came back for one request. `trouble` says why nothing did.
+pub struct Answer {
+    pub status: u64
+    /// By name in small letters.
+    pub headers: Map<str, str>
+    pub body: str
+    pub trouble: str
+}
+
+/// One GraphQL request, sent once. Tests put their own answers here.
+pub shareable service Wire {
+    fn send(query: str) -> Answer;
+}
+
+/// The longest wait for one answer. GitHub itself gives up sooner.
+priv const PATIENCE_S: u64 = 45
+
+/// Far more than GitHub sends for any batch here.
+priv const LARGEST: u64 = 512 * 1024 * 1024
+
+pub layer Wire.Gh: Wire needs { std.sys.Process } {
+    fn send(query: str) -> Answer {
+        let cmd = std.sys.command("gh")
+        for a in ["api", "graphql", "--hostname", "github.com", "-i", "-f", "query=$query"] { std.sys.arg(mut cmd, a) }
+        std.sys.timeout(mut cmd, PATIENCE_S * 1_000_000_000)
+        let out = std.sys.run_bytes(cmd, LARGEST) catch { e => return no_answer("gh: ${e.kind.message()}") }
+        if out.timed_out { return no_answer("no answer in $PATIENCE_S seconds") }
+        if out.truncated { return no_answer("the answer is too long") }
+        // gh ends with an error whenever one repo is gone, so what it printed counts, not how it ended.
+        let said = parse_answer(std.text.from_utf8_lossy(out.stdout))
+        if said.status == 0 { no_answer(std.text.from_utf8_lossy(out.stderr).trim()) } else { said }
+    }
+}
+
+priv fn no_answer(why: str) -> Answer { Answer { status: 0, headers: Map.new(), body: "", trouble: why.clone() } }
+
+/// Reads what `gh api -i` prints: a status line, the headers, an empty line, the body.
+priv fn parse_answer(text: str) -> Answer {
+    let headers: Map<str, str> = Map.new()
+    let status: u64 = 0
+    let at: u64 = 0
+    while at < text.len() {
+        let end = text.find_from("\n", at) ?? text.len()
+        let line = text[at..end].trim()
+        at = std.num.min(end + 1, text.len())
+        if line.is_empty() { break }
+        if status == 0 {
+            if !line.starts_with("HTTP/") { return no_answer("gh printed no HTTP answer") }
+            let words = line.split(" ")
+            status = if words.len() > 1 { std.num.parse_u64(words[1]) ?? 0 } else { 0 }
+            continue
+        }
+        let colon = line.find(":") ?? line.len()
+        if colon == line.len() { continue }
+        let name = "${line[..colon]}"
+        let value = "${line[colon + 1..]}"
+        headers.insert(std.text.ascii_lower_str(name), value.trim().clone())
+    }
+    Answer { status, headers, body: text[at..].clone(), trouble: "" }
+}
+
+/// Fails with the way out when `gh` is missing or not signed in.
+pub fn check_login() needs { std.sys.Process } fails { Stop } {
+    let cmd = std.sys.command("gh")
+    for a in ["auth", "token", "--hostname", "github.com"] { std.sys.arg(mut cmd, a) }
+    // Only whether there is one. The token itself is not read.
+    cmd.stdout = .Null
+    cmd.stderr = .Null
+    let out = std.sys.Process.run_status(cmd) catch { _ => fail Stop { why: "This needs the GitHub CLI: https://cli.github.com" } }
+    if !(out.status is .Code(0)) { fail Stop { why: "Sign in to GitHub first: gh auth login" } }
+}
+
+@derive(Eq, std.Show)
+pub enum Refusal {
+    /// GitHub is refusing everything for now. Asking for less would not help, so callers must not split and retry.
+    Throttled
+    Failed { why: str }
+}
+
+/// Asks until there is a whole answer, and lets everybody wait when GitHub says to slow down.
+pub shareable service GitHub {
+    /// The body of a whole answer. `tries` counts failures; being asked to wait is not one.
+    fn ask(query: str, tries: u64) -> Result<str, Refusal>;
+    /// The points used so far, of the 5,000 an hour that the login has.
+    fn spent() -> u64;
+}
+
+/// Shared by every request that is under way.
+@derive(Copy)
+priv struct Pace {
+    /// Nothing is sent before this moment, in milliseconds since 1970.
+    resume_at: i64 = 0
+    spent: u64 = 0
+    gave_up: bool = false
+}
+
+/// After this many pauses in a row for one request, the run stops.
+priv const MOST_PAUSES: u64 = 12
+
+pub layer GitHub.Patient: GitHub needs { Wire, std.sys.Clock, std.sys.Stdio } {
+    let pace: Shared<Mutex<Pace>> = Shared.new_mutex<Pace>(Pace {})
+    fn ask(query: str, tries: u64) -> Result<str, Refusal> { ask_patiently(pace, query, tries) }
+    fn spent() -> u64 { pace.with_mutex { mut p => p.spent } }
+}
+
+priv fn now_ms() -> i64 needs { std.sys.Clock } { std.i64.div_floor(std.sys.Clock.wall().ns, 1_000_000) }
+
+priv fn sleep_ms(ms: i64) needs { std.sys.Clock } { std.sys.Clock.sleep(std.time.millis(ms)) }
+
+/// Waits out a pause. The last bit differs from request to request, so they don't all start at once.
+priv fn wait_until_ready(pace: Shared<Mutex<Pace>>) needs { std.sys.Clock } {
+    loop {
+        let left = pace.with_mutex({ mut p => p.resume_at }) - now_ms()
+        if left <= 0 { return }
+        sleep_ms(left + (std.sys.Clock.now() / 1000 % 1500).to_i64())
+    }
+}
+
+priv fn slow_down(pace: Shared<Mutex<Pace>>, seconds: u64) needs { std.sys.Clock, std.sys.Stdio } {
+    let until = now_ms() + (seconds * 1000).to_i64()
+    let news = pace.with_mutex { mut p =>
+        let far = until > p.resume_at + 5000
+        p.resume_at = std.num.max(p.resume_at, until)
+        far
+    }
+    if news { say("      GitHub asked for a pause: ${seconds}s") }
+}
+
+/// No pause is longer, whatever the answer says.
+priv const A_DAY_S: i64 = 86_400
+
+/// How long GitHub wants us to wait: what it says, or until the hour's points are back, or a minute.
+priv fn pause_seconds(headers: Map<str, str>, now_s: i64) -> u64 {
+    let after = header_number(headers, "retry-after")
+    if after > 0 { return std.num.min(after, A_DAY_S).to_u64() }
+    if header(headers, "x-ratelimit-remaining") != "0" { return 60 }
+    let left = header_number(headers, "x-ratelimit-reset") - now_s
+    std.num.clamp(left + 5, 60, A_DAY_S).to_u64()
+}
+
+priv fn header(headers: Map<str, str>, name: str) -> str { headers.lookup(name) ?? "" }
+
+priv fn header_number(headers: Map<str, str>, name: str) -> i64 { std.num.parse_i64(header(headers, name)) ?? 0 }
+
+/// What an answer turns out to be.
+@derive(Eq, std.Show)
+priv enum Verdict {
+    Whole { cost: u64 }
+    SlowDown
+    Bad { why: str }
+}
+
+/// A repo that was deleted or made private comes back as null beside an error. That is fine.
+/// Any other error means part of the answer is missing, and then the whole answer is no good.
+priv fn judge(a: Answer) -> Verdict {
+    if a.status == 403 || a.status == 429 { return .SlowDown }
+    if a.status == 0 { return .Bad(a.trouble.clone()) }
+    let start = head_of(a.body, 200)
+    let read = try read_envelope(a.body)
+    let .Ok(e) = read else {
+        return if asks_for_pause(head_of(a.body, 600)) { .SlowDown } else { .Bad("${a.status} $start") }
+    }
+    if e.limited { return .SlowDown }
+    if a.status < 200 || a.status > 299 { return .Bad("${a.status} $start") }
+    if e.wrong is .Some(why) { return .Bad(why.clone()) }
+    if !e.has_data { return if asks_for_pause(head_of(a.body, 600)) { .SlowDown } else { .Bad("no data: $start") } }
+    .Whole(e.cost)
+}
+
+/// The first `n` bytes or fewer, whole characters only.
+priv fn head_of(s: str, n: u64) -> str { s[..s.floor_char_boundary(std.num.min(n, s.len()))].clone() }
+
+priv fn asks_for_pause(text: str) -> bool { text.contains("RATE_LIMITED") || text.contains("secondary rate limit") }
+
+priv struct Envelope {
+    has_data: bool = false
+    limited: bool = false
+    /// The first error that is not about a repo that is gone.
+    wrong: Option<str> = .None
+    cost: u64 = 0
+}
+
+/// Walks the whole answer, so one that was cut off does not pass.
+priv fn read_envelope(body: str) -> Envelope fails { std.json.Bad } {
+    let bytes = std.bytes.of_str(body)
+    let c = std.json.Cursor.new(bytes)
+    let out = Envelope {}
+    while c.next_field()? is .Some(f) {
+        if f.key_eq("data") && f.value.kind()? is .Object {
+            out.has_data = true
+            if f.value.opt_field("rateLimit")? is .Some(limit) { out.cost = limit.u64_or("cost", 0)? }
+        }
+        if f.key_eq("errors") && f.value.kind()? is .Array {
+            let errors = f.value
+            while errors.next_elem()? is .Some(e) {
+                let kind = e.str_or("type", "")?
+                let message = e.str_or("message", "")?
+                if kind == "NOT_FOUND" || kind == "FORBIDDEN" { continue }
+                if kind.starts_with("RATE_LIMIT") || message.contains("secondary rate limit") { out.limited = true }
+                if out.wrong is .None { out.wrong = .Some("$kind $message".trim().clone()) }
+            }
+        }
+    }
+    out
+}
+
+priv fn ask_patiently(pace: Shared<Mutex<Pace>>, query: str, tries: u64) -> Result<str, Refusal> needs { Wire, std.sys.Clock, std.sys.Stdio } {
+    let why = ""
+    let pauses: u64 = 0
+    let failures: u64 = 0
+    while failures < tries {
+        wait_until_ready(pace)
+        if pace.with_mutex({ mut p => p.gave_up }) { return .Err(.Throttled) }
+        let answer = Wire.send(query)
+        match judge(answer) {
+            .Whole(cost) => {
+                pace.with_mutex { mut p => p.spent += cost }
+                return .Ok(answer.body.clone())
+            }
+            .SlowDown => {
+                pauses += 1
+                if pauses > MOST_PAUSES {
+                    pace.with_mutex { mut p => p.gave_up = true }
+                    return .Err(.Throttled)
+                }
+                slow_down(pace, pause_seconds(answer.headers, now_ms() / 1000))
+            }
+            .Bad(said) => {
+                why = said.clone()
+                sleep_ms(1500 << failures.to_i64())
+                failures += 1
+            }
+        }
+    }
+    .Err(.Failed(why))
+}
+
+/// How a list of questions is cut into requests.
+@derive(Copy)
+pub struct Shape {
+    /// Questions in one request, and requests at a time.
+    pub size: u64
+    pub width: u64
+    /// Tries for a request with many questions, and for one with a single question.
+    pub tries: u64
+    pub last_tries: u64
+}
+
+pub struct Lost {
+    /// Which question.
+    pub at: u64
+    pub why: str
+}
+
+/// The answers to a list of questions, by the question's place in it. A repo that is gone answers `.None`.
+pub struct Gathered<T> {
+    pub got: Vec<(u64, Option<T>)>
+    pub lost: Vec<Lost>
+    pub throttled: bool = false
+}
+
+/// Asks all `questions`, many in one request. `tail` holds the fragments they use.
+pub fn gather<T: std.Json + std.Portable>(questions: [str], tail: str, shape: Shape) -> Gathered<T> needs { GitHub, std.tasks.Tasks } {
+    let batches = (questions.len() + shape.size - 1) / shape.size
+    let parts = std.tasks.for_n_bounded<Gathered<T>>(batches, shape.width) { b =>
+        gather_batch<T>(questions, tail, shape, b * shape.size, std.num.min((b + 1) * shape.size, questions.len()))
+    }
+    let all = Gathered<T> { got: [], lost: [] }
+    for part in move parts {
+        if part.throttled { all.throttled = true }
+        all.got.append_move(move part.got)
+        all.lost.append_move(move part.lost)
+    }
+    all
+}
+
+/// A big repo can time the whole request out: then it is split, and each half is tried by itself.
+priv fn gather_batch<T: std.Json + std.Portable>(questions: [str], tail: str, shape: Shape, from: u64, to: u64) -> Gathered<T> needs { GitHub } {
+    let out = Gathered<T> { got: [], lost: [] }
+    let todo: Vec<(u64, u64)> = [(from, to)]
+    while (try todo.pop()).ok() is .Some(span) {
+        let many = span.1 - span.0 > 1
+        let why = ""
+        match GitHub.ask(query_for(questions, tail, span.0, span.1), if many { shape.tries } else { shape.last_tries }) {
+            .Ok(body) => {
+                let read: Result<Vec<(u64, Option<T>)>, std.json.Bad> = try read_answers<T>(body)
+                match move read {
+                    .Ok(answers) => {
+                        if answers.len() == span.1 - span.0 && answers.all({ a => a.0 >= span.0 && a.0 < span.1 }) {
+                            out.got.append_move(move answers)
+                            continue
+                        }
+                        why = "answers are missing"
+                    }
+                    .Err(e) => { why = "not what was expected: ${e.format()}" }
+                }
+            }
+            .Err(.Throttled) => {
+                // Asking for half as much would be refused as well.
+                out.throttled = true
+                return out
+            }
+            .Err(.Failed(said)) => { why = said.clone() }
+        }
+        if many {
+            let middle = (span.0 + span.1) / 2
+            todo.push((middle, span.1))
+            todo.push((span.0, middle))
+        } else {
+            out.lost.push(Lost { at: span.0, why })
+        }
+    }
+    out
+}
+
+/// Questions `from..to` as one request; question 7 answers under the name `r7`.
+priv fn query_for(questions: [str], tail: str, from: u64, to: u64) -> str {
+    let q = "{"
+    for i in from..to { q.push("r$i:${questions[i]}\n") }
+    q.push("rateLimit{cost}} $tail")
+    q
+}
+
+priv fn read_answers<T: std.Json>(body: str) -> Vec<(u64, Option<T>)> fails { std.json.Bad } {
+    let bytes = std.bytes.of_str(body)
+    let data = std.json.Cursor.new(bytes).field("data")?
+    let out: Vec<(u64, Option<T>)> = []
+    while data.next_field()? is .Some(f) {
+        let key = f.key_str()?
+        if key == "rateLimit" { continue }
+        let at = std.num.parse_u64(key[1..]) ?? std.u64.MAX
+        out.push((at, f.value.decode<Option<T>>()?))
+    }
+    out
+}
+
+/// owner/name as the start of a question about it.
+priv fn repository(full: str) -> str {
+    let slash = full.find("/") ?? 0
+    "repository(owner:${std.json.encode(full[..slash].clone())},name:${std.json.encode(full[slash + 1..].clone())},followRenames:true)"
+}

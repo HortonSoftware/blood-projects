@@ -1,0 +1,335 @@
+/// Gathers everything from GitHub into `.cache/raw.json`. `build` turns that into the site's data.
+namespace collect
+
+priv const FIELDS: str = """
+    nameWithOwner visibility description homepageUrl stargazerCount forkCount createdAt pushedAt isArchived isFork isEmpty
+    licenseInfo{spdxId} owner{__typename} parent{nameWithOwner} repositoryTopics(first:20){nodes{topic{name}}} latestRelease{tagName publishedAt}
+    pkg:object(expression:"HEAD:package.blood"){...T} ws:object(expression:"HEAD:workspace.blood"){...T} lock:object(expression:"HEAD:package.lock"){...T}
+    """
+
+/// Listing folders is by far the slowest thing to ask GitHub, so only repos whose root doesn't answer are asked.
+priv const TREE: str = r#"tree:object(expression:"HEAD:"){... on Tree{entries{name type object{... on Tree{entries{name type}}}}}}"#
+
+priv const TEXT: str = "fragment T on Blob{text}"
+
+/// No repo is asked for more manifests than this. The compiler's own repo and full copies of it have hundreds.
+priv const MOST_MANIFESTS: u64 = 60
+
+/// Slabs of this many requests, so that a line is printed and slow work is saved now and then.
+priv const SLAB: u64 = 25
+
+@derive(std.Json)
+priv struct Listing {
+    @std.Json(omit_empty: true)
+    tree: Option<Tree> = .None
+}
+
+@derive(std.Json)
+priv struct File {
+    @std.Json(omit_empty: true)
+    o: Option<Text> = .None
+}
+
+/// The folders of one repo; no tree when it has none to show.
+@derive(std.Json)
+priv struct Listed {
+    repo: str
+    @std.Json(omit_empty: true)
+    tree: Option<Tree> = .None
+}
+
+/// One manifest to read.
+@derive(Eq, std.Show)
+priv struct Want {
+    repo: str
+    path: str
+}
+
+pub struct FetchPlan {
+    /// The folder for `raw.json` and the stages.
+    pub folder: str
+    /// Start over instead of going on from the last finished stage.
+    pub fresh: bool = false
+    /// Read these repos only, and search for no others.
+    pub only: Vec<str> = []
+}
+
+/// Repos by their name in small letters.
+priv struct Shelf {
+    repos: Map<str, Repo> = Map.new()
+    failed: Vec<str> = []
+}
+
+priv fn Shelf.full_name(s: Shelf, key: str) -> str {
+    if s.repos.get_view(key) is .Some(r) { r.name_with_owner.clone() } else { key.clone() }
+}
+
+priv fn Shelf.change(mut s: Shelf, key: str, how: (mut Repo) -> ()) {
+    if s.repos.index_of_str_opt(key) is .Some(i) { s.repos.with_value_mut(i, how) }
+}
+
+priv fn stopped() -> Stop { Stop { why: refusal(.Throttled) } }
+
+/// Reads the front of each repo in `names`: its facts and the three files at its root.
+priv fn load(mut shelf: Shelf, names: [str], shape: Shape) needs { GitHub, std.tasks.Tasks } fails { Stop } {
+    let questions = ["${repository(n)}{$FIELDS}" for n in names]
+    let answers: Gathered<Repo> = gather(questions, TEXT, shape)
+    if answers.throttled { fail stopped() }
+    for a in move answers.got {
+        let .Some(repo) = a.1 else { continue }
+        // The login may see private repos. This is the second of three places that keep public ones only.
+        if repo.visibility != "PUBLIC" { continue }
+        repo.asked = names[a.0].clone()
+        shelf.repos.insert(std.text.ascii_lower_str(repo.name_with_owner), repo)
+    }
+    for l in answers.lost { shelf.failed.push("${names[l.at]}: ${l.why}") }
+}
+
+/// Whether the root of `r` leaves open what is in its folders.
+priv fn is_unclear(r: Repo) -> bool {
+    if r.is_empty { return false }
+    let ws = text_of(r.ws)
+    if !ws.is_empty() {
+        for m in read_manifest(ws).members {
+            if m.contains("*") { return true }
+        }
+        return false
+    }
+    text_of(r.pkg).is_empty()
+}
+
+/// Manifests below the root: every one we can see two folders down, and every workspace member.
+priv fn wanted(r: Repo) -> Vec<str> {
+    // A root lockfile already names every fetched package, and a fork's packages are its parent's.
+    if !text_of(r.lock).is_empty() || r.is_fork { return [] }
+    let paths: Vec<str> = []
+    let entries: Vec<Entry> = if r.tree is .Some(t) { t.entries.clone() } else { [] }
+    for d in entries {
+        if d.kind != "tree" || d.object is .None { continue }
+        for f in leaves(d) {
+            if f.name == "package.blood" || f.name == "workspace.blood" { paths.push("${d.name}/${f.name}") }
+        }
+    }
+    let ws = text_of(r.ws)
+    let members = if ws.is_empty() { [] } else { read_manifest(ws).members }
+    for m in members {
+        let p = member_path(m)
+        if p == "." || p.contains("..") { continue }
+        if !p.contains("*") {
+            paths.push("$p/package.blood")
+            continue
+        }
+        let .Some(folder) = starred_folder(p) else { continue }
+        for d in entries {
+            if d.kind != "tree" || d.name != folder { continue }
+            for c in leaves(d) {
+                if c.kind == "tree" { paths.push("$folder/${c.name}/package.blood") }
+            }
+        }
+    }
+    let seen: Set<str> = Set.new()
+    let out: Vec<str> = []
+    for p in paths {
+        if out.len() < MOST_MANIFESTS && seen.insert(p.clone()) { out.push(p.clone()) }
+    }
+    out
+}
+
+priv fn leaves(d: Entry) -> Vec<Leaf> { if d.object is .Some(folder) { folder.entries.clone() } else { [] } }
+
+/// "./cli/" as "cli".
+priv fn member_path(m: str) -> str {
+    let from: u64 = if m.starts_with("./") { 2 } else { 0 }
+    let to = if m.len() > from && m.ends_with("/") { m.len() - 1 } else { m.len() }
+    m[from..to].clone()
+}
+
+/// The folder in "folder/*" or "folder/**". Any other pattern is left alone.
+priv fn starred_folder(p: str) -> Option<str> {
+    let slash = p.find("/") ?? 0
+    let folder = p[..slash].clone()
+    let rest = p[std.num.min(slash + 1, p.len())..].clone()
+    if slash > 0 && !folder.contains("*") && (rest == "*" || rest == "**") { .Some(folder) } else { .None }
+}
+
+/// The folders of every repo in `unclear`. Kept repo by repo, because this is the slow part: a restart lists only what is still missing.
+priv fn list_folders(mut shelf: Shelf, unclear: [str], path: str) -> Vec<str>
+    needs { GitHub, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks }
+    fails { Stop }
+{
+    let before: Option<Kept<Vec<Listed>>> = kept(path, "")
+    let since = now_ms()
+    let trees: Map<str, Option<Tree>> = Map.new()
+    if before is .Some(b) {
+        since = b.at
+        for l in b.result { trees.insert(l.repo.clone(), l.tree.clone()) }
+    }
+    let missing = [k.clone() for k in unclear if !trees.contains(k)]
+    let unlisted: Vec<str> = []
+    let shape = Shape { size: 15, width: 3, tries: 1, last_tries: 2 }
+    let from: u64 = 0
+    while from < missing.len() {
+        let to = std.num.min(from + SLAB * shape.size, missing.len())
+        let part = missing.slice(from, to)
+        let questions = ["${repository(shelf.full_name(k))}{$TREE}" for k in part]
+        let answers: Gathered<Listing> = gather(questions, "", shape)
+        for a in move answers.got {
+            let tree: Option<Tree> = if a.1 is .Some(l) { l.tree.clone() } else { .None }
+            trees.insert(part[a.0].clone(), tree)
+        }
+        for l in answers.lost { unlisted.push(part[l.at].clone()) }
+        let all = [Listed { repo: k.clone(), tree: trees.lookup(k) ?? .None } for k in trees.keys_view()]
+        let _ = keep(path, "", since, all)?
+        if answers.throttled { fail stopped() }
+        if to < missing.len() { say("  $to/${missing.len()} folder lists") }
+        from = to
+    }
+    for k in unclear {
+        let .Some(tree) = trees.lookup(k) else { continue }
+        shelf.change(k) { mut r => r.tree = tree.clone() }
+    }
+    unlisted
+}
+
+/// Reads the manifests in `wants`: their texts by repo and path, and those that could not be read.
+priv fn read_manifests(mut shelf: Shelf, wants: [Want]) -> Vec<str> needs { GitHub, std.tasks.Tasks } fails { Stop } {
+    let questions = ["${repository(shelf.full_name(w.repo))}{o:object(expression:${std.json.encode("HEAD:${w.path}")}){...T}}" for w in wants]
+    let answers: Gathered<File> = gather(questions, TEXT, Shape { size: 80, width: 4, tries: 2, last_tries: 2 })
+    if answers.throttled { fail stopped() }
+    for a in answers.got {
+        let .Some(file) = a.1 else { continue }
+        let text = text_of(file.o)
+        let w = wants[a.0]
+        if text.is_empty() { continue }
+        shelf.change(w.repo) { mut r => r.nested.insert(w.path.clone(), text.to_owned()) }
+    }
+    ["${wants[l.at].repo} ${wants[l.at].path}" for l in answers.lost]
+}
+
+priv fn stage_path(plan: FetchPlan, name: str) -> str { std.path.join(plan.folder, "stage-$name.json") }
+
+priv fn read_watch(plan: FetchPlan) -> Watch needs { Lists, std.sys.Fs, std.sys.Clock } fails { Stop } {
+    let path = stage_path(plan, "watch")
+    let old: Option<Kept<Watch>> = kept(path, "")
+    if old is .Some(k) { return k.result.clone() }
+    match Lists.blood_watch() {
+        .Ok(w) => keep(path, "", now_ms(), w.clone())?
+        .Err(why) => fail Stop { why: "Blood Watch: $why" }
+    }
+}
+
+priv fn read_search(plan: FetchPlan) -> Vec<Found> needs { GitHub, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks } fails { Stop } {
+    if !plan.only.is_empty() { return [] }
+    let today = head(std.time.format_rfc3339(std.sys.Clock.wall()), 10)
+    let path = stage_path(plan, "search")
+    let key = key_of([today.clone()])
+    let old: Option<Kept<Vec<Found>>> = kept(path, key)
+    if old is .Some(k) { return k.result.clone() }
+    keep(path, key, now_ms(), from_search(today)?)?
+}
+
+/// Every name to read, each once whatever its capitals, by the name in small letters.
+priv fn names_of(plan: FetchPlan, watch: Watch, search: [Found]) -> Map<str, str> {
+    let names: Map<str, str> = Map.new()
+    for n in plan.only { names.insert(std.text.ascii_lower_str(n), n.clone()) }
+    if !names.is_empty() { return names }
+    for r in watch.repos { names.insert(std.text.ascii_lower_str(r.name), r.name.clone()) }
+    for f in search { names.insert(std.text.ascii_lower_str(f.name), f.name.clone()) }
+    names
+}
+
+/// The front of every repo. What didn't come back is asked for once more: most are gone for good, the rest were only unlucky.
+priv fn read_facts(plan: FetchPlan, names: Map<str, str>) -> Shelf
+    needs { GitHub, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks }
+    fails { Stop }
+{
+    let shelf = Shelf {}
+    let sorted = names.keys()
+    sorted.sort_by { a, b => std.text.cmp(a, b) }
+    let path = stage_path(plan, "facts")
+    let key = key_of(sorted)
+    let old: Option<Kept<Vec<Repo>>> = kept(path, key)
+    if old is .Some(k) {
+        for r in k.result { shelf.repos.insert(std.text.ascii_lower_str(r.name_with_owner), r.clone()) }
+    } else {
+        let all = names.values()
+        let shape = Shape { size: 40, width: 4, tries: 2, last_tries: 3 }
+        let from: u64 = 0
+        while from < all.len() {
+            let to = std.num.min(from + SLAB * shape.size, all.len())
+            load(mut shelf, all.slice(from, to), shape)?
+            if to < all.len() { say("  $to/${all.len()} names, ${shelf.repos.len()} repos") }
+            from = to
+        }
+        let _ = keep(path, key, now_ms(), shelf.repos.values())?
+    }
+    shelf.failed = []
+    let got: Set<str> = Set.new()
+    for r in shelf.repos.values_view() {
+        let _ = got.insert(std.text.ascii_lower_str(r.name_with_owner))
+        let _ = got.insert(std.text.ascii_lower_str(r.asked))
+    }
+    let again: Vec<str> = []
+    names.for_each { low, name => if !got.contains(low) { again.push(name.clone()) } }
+    load(mut shelf, again, Shape { size: 20, width: 3, tries: 2, last_tries: 3 })?
+    shelf
+}
+
+/// Reads GitHub and writes `raw.json` in the plan's folder.
+pub fn fetch(plan: FetchPlan) needs { GitHub, Lists, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks } fails { Stop } {
+    let timer = std.time.Timer.start()
+    if plan.fresh {
+        for name in ["watch", "search", "facts", "folders"] { forget(stage_path(plan, name))? }
+    }
+    let watch = read_watch(plan)?
+    let search = read_search(plan)?
+    say("Blood Watch lists ${watch.repos.len()}; GitHub search found ${search.len()}; ${progress(timer)}")
+
+    let shelf = read_facts(plan, names_of(plan, watch, search))?
+    say("${shelf.repos.len()} repos read, ${shelf.failed.len()} failed; ${progress(timer)}")
+
+    let unclear: Vec<str> = []
+    shelf.repos.for_each { key, r => if is_unclear(r) { unclear.push(key.clone()) } }
+    say("${unclear.len()} repos need their folders listed")
+    let unlisted = list_folders(mut shelf, unclear, stage_path(plan, "folders"))?
+    say("folders listed; ${unlisted.len()} could not be; ${progress(timer)}")
+
+    let wants: Vec<Want> = []
+    shelf.repos.for_each { key, r =>
+        for path in wanted(r) { wants.push(Want { repo: key.clone(), path: path.clone() }) }
+    }
+    say("${wants.len()} more manifests to read")
+    let missed = read_manifests(mut shelf, wants)?
+    say("${missed.len()} manifests unread; ${progress(timer)}")
+
+    let seeds: Map<str, Seed> = Map.new()
+    for s in watch.repos { seeds.insert(std.text.ascii_lower_str(s.name), s.clone()) }
+    let terms: Map<str, Vec<str>> = Map.new()
+    for f in search { terms.insert(f.name.clone(), f.terms.clone()) }
+    let repos = shelf.repos.values()
+    for r in mut repos {
+        r.seed = seeds.lookup(std.text.ascii_lower_str(r.name_with_owner))
+        if r.seed is .None { r.seed = seeds.lookup(std.text.ascii_lower_str(r.asked)) }
+        r.found = terms.lookup(r.asked) ?? []
+    }
+    let path = std.path.join(plan.folder, "raw.json")
+    write_file(path, std.json.encode(Raw {
+        captured_at: stamp(now_ms()),
+        watch_captured_at: watch.captured_at.clone(),
+        failed: shelf.failed.clone(),
+        missed,
+        unlisted,
+        repos,
+    }))?
+    say("wrote $path")
+    for i in 0..std.num.min(10, shelf.failed.len()) { say(shelf.failed[i]) }
+}
+
+/// How long the run has taken, and what it has cost of the login's points.
+priv fn progress(timer: std.time.Timer) -> str needs { GitHub, std.sys.Clock } { "${timer.elapsed_ms() / 1000}s, ${GitHub.spent()} points used" }
+
+/// "2026-12-30T20:39:14.418Z", always with three digits after the dot.
+priv fn stamp(ms: i64) -> str {
+    let whole = std.time.format_rfc3339(std.time.Timestamp { ns: ms / 1000 * 1_000_000_000 })
+    "${head(whole, 19)}.${std.text.show(1000 + ms % 1000)[1..]}Z"
+}

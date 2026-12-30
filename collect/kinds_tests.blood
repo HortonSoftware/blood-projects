@@ -1,0 +1,46 @@
+namespace collect
+
+priv fn sorted(name: str, topics: Vec<str>, description: str, packages: Vec<str>) -> Vec<str> fails { Stop } {
+    Sorter.new()?.kinds_of(Words { name: name.clone(), topics: topics.clone(), description: description.clone(), packages: packages.clone() })
+}
+
+test "sorts by the project's own words" {
+    assert sorted("blood-mcp", ["mcp-server"], "An MCP server for agents", [])? == ["ai"]
+    assert sorted("chess", [], "A chess game for the terminal", [])? == ["games"]
+    assert sorted("thing", [], "", [])?.is_empty()
+}
+
+test "a second kind needs over half of the first one's score" {
+    assert sorted("x", [], "A music app for the terminal", [])? == ["terminal", "media"]
+    assert sorted("x", ["audio", "music", "midi"], "A terminal music player with audio", [])? == ["media"]
+}
+
+test "a package alone is enough for a kind, and counts once" {
+    assert sorted("x", [], "", ["ui"])? == ["desktop"]
+    assert sorted("x", [], "", ["css", "html", "web"])? == ["web"]
+}
+
+test "a name in one word is read as several" {
+    assert spaced("BloodPlayer_kit") == "Blood Player kit"
+    assert spaced("--a..b") == " a b"
+    assert sorted("ChessBoard", [], "", [])? == ["games"]
+}
+
+test "what comes late in a description counts for less" {
+    let late = "Something plain that goes on for a while without saying anything of use to a reader at all, then chess"
+    assert sorted("x", [], late, [])?.is_empty()
+    assert sorted("x", [], "chess", [])? == ["games"]
+    assert utf16_cut("a\u{1F600}b", 3) == 5
+}
+
+test "of two words that fit, the first in the list is the one counted" {
+    // "game engine" is found as "game", as it was on the first site, so it is one word here and not two.
+    let m = Sorter.new()?
+    assert count(m.words[5], "game engine, a game", 5) == 1.0
+}
+
+test "letters outside ASCII are no part of a word" {
+    let m = Sorter.new()?
+    assert count(m.words[0], "é\u{e9}ai", 5) == 1.0
+    assert count(m.words[8], "\u{212A}8s", 5) == 0.0
+}

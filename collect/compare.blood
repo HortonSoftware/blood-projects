@@ -1,0 +1,40 @@
+/// Compares two lists by meaning: the order of fields and the way a number is written don't count, the order of projects does.
+namespace collect
+
+/// Prints the first differences between two JSON files and answers how many there are.
+pub fn compare_files(old: str, new: str) -> u64 needs { std.sys.Fs, std.sys.Stdio } fails { Stop } {
+    let a: std.json.Value = read_json(old)?
+    let b: std.json.Value = read_json(new)?
+    let found: Vec<str> = []
+    differences(a, b, "", mut found)
+    for i in 0..std.num.min(20, found.len()) { say(found[i]) }
+    found.len()
+}
+
+/// Adds the place of every value that is in one and not the same in the other.
+priv fn differences(a: std.json.Value, b: std.json.Value, at: str, mut out: Vec<str>) {
+    if a is .Object { keys: ours, .. } && b is .Object { keys: theirs, .. } {
+        for i in 0..ours.len() {
+            let key = ours.get(i)
+            let .Some(x) = a.get_view(key) else { continue }
+            if b.get_view(key) is .Some(y) { differences(x, y, "$at.$key", mut out) } else { out.push("$at.$key is only in the old one") }
+        }
+        for i in 0..theirs.len() {
+            let key = theirs.get(i)
+            if a.get_view(key) is .None { out.push("$at.$key is only in the new one") }
+        }
+        return
+    }
+    if a.is_array() && b.is_array() {
+        for i in 0..std.num.max(a.len(), b.len()) {
+            let .Some(x) = a.at_view(i) else {
+                out.push("$at[$i] is only in the new one")
+                continue
+            }
+            if b.at_view(i) is .Some(y) { differences(x, y, "$at[$i]", mut out) } else { out.push("$at[$i] is only in the old one") }
+        }
+        return
+    }
+    let same = if a.is_number() && b.is_number() { a.as_f64() == b.as_f64() } else { a.encode() == b.encode() }
+    if !same { out.push("$at: ${a.encode()} is now ${b.encode()}") }
+}
