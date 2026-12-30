@@ -52,6 +52,8 @@ pub struct FetchPlan {
     pub fresh: bool = false
     /// Read these repos only, and search for no others.
     pub only: Vec<str> = []
+    /// The site's list as it is: what is on it is read again even when no search finds it.
+    pub list: str = ""
 }
 
 /// Repos by their name in small letters.
@@ -228,11 +230,21 @@ priv fn read_search(plan: FetchPlan) -> Vec<Found> needs { GitHub, std.sys.Fs, s
     keep(path, key, now_ms(), from_search(today)?)?
 }
 
+/// The names on the list as it is. GitHub's search leaves some out now and then, and a project isn't gone because of that.
+priv fn names_on(list: str) -> Vec<str> needs { std.sys.Fs } fails { Stop } {
+    if list.is_empty() { return [] }
+    let there = std.sys.Fs.exists(list) catch { e => fail Stop { why: "$list: ${e.kind.message()}" } }
+    if !there { return [] }
+    let site: Site = read_json(list)?
+    [p.name.clone() for p in site.projects]
+}
+
 /// Every name to read, each once whatever its capitals, by the name in small letters.
-priv fn names_of(plan: FetchPlan, watch: Watch, search: [Found]) -> Map<str, str> {
+priv fn names_of(plan: FetchPlan, known: [str], watch: Watch, search: [Found]) -> Map<str, str> {
     let names: Map<str, str> = Map.new()
     for n in plan.only { names.insert(std.text.ascii_lower_str(n), n.clone()) }
     if !names.is_empty() { return names }
+    for n in known { names.insert(std.text.ascii_lower_str(n), n.clone()) }
     for r in watch.repos { names.insert(std.text.ascii_lower_str(r.name), r.name.clone()) }
     for f in search { names.insert(std.text.ascii_lower_str(f.name), f.name.clone()) }
     names
@@ -283,9 +295,10 @@ pub fn fetch(plan: FetchPlan) needs { GitHub, Lists, std.sys.Fs, std.sys.Clock, 
     }
     let watch = read_watch(plan)?
     let search = read_search(plan)?
-    say("Blood Watch lists ${watch.repos.len()}; GitHub search found ${search.len()}; ${progress(timer)}")
+    let known = names_on(plan.list)?
+    say("Blood Watch lists ${watch.repos.len()}; GitHub search found ${search.len()}; the list had ${known.len()}; ${progress(timer)}")
 
-    let shelf = read_facts(plan, names_of(plan, watch, search))?
+    let shelf = read_facts(plan, names_of(plan, known, watch, search))?
     say("${shelf.repos.len()} repos read, ${shelf.failed.len()} failed; ${progress(timer)}")
 
     let unclear: Vec<str> = []

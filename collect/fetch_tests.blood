@@ -124,3 +124,13 @@ test "starting afresh forgets every stage first" {
 test "writes a time the way the first site did" {
     assert stamp(1_798_663_154_018) == "2026-12-30T20:39:14.018Z"
 }
+
+test "a project on the list is read again though no search finds it" {
+    provide { std.sys.MemFs } {
+        assert names_on("docs/projects.json")?.is_empty()
+        write_file("docs/projects.json", "{\"capturedAt\":\"\",\"kinds\":[],\"projects\":[{\"n\":\"a/Tool\",\"s\":0,\"c\":\"2026-12-30\",\"p\":\"2026-12-30T20:09Z\"}]}")?
+        let known = names_on("docs/projects.json")?
+        assert names_of(FetchPlan { folder: "c" }, known, Watch { captured_at: "", repos: [] }, []).values() == ["a/Tool"]
+        assert names_of(FetchPlan { folder: "c", only: ["b/x"] }, known, Watch { captured_at: "", repos: [] }, []).values() == ["b/x"]
+    }
+}
