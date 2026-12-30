@@ -55,10 +55,17 @@ test "an address opens what it names, and forgets what is unknown" {
     assert mapped("?at=no/body").address_now() == ""
     assert mapped("?kind=games&at=ann/chess").address_now() == "?kind=games&at=ann/chess"
     let s = mapped("?openings=boards/servers")
-    assert s.address_now() == "?openings=boards/servers" && html(s).contains("only these do both:")
+    assert s.address_now() == "?openings=boards/servers" && html(s).contains("only this one does both:")
     // Back to an address without it.
     let _ = after(mut s, .Address("/blood-projects/"))
-    assert s.address_now() == "" && !html(s).contains("only these do both:")
+    assert s.address_now() == "" && !html(s).contains("only this one does both:")
+}
+
+test "an opening says how many projects do both, not how many links there are" {
+    assert both(0, 0, 4) == "nothing listed here does both."
+    assert both(2, 2, 4) == "only these do both:"
+    assert both(7, 4, 9) == "7 do both, among them:"
+    assert both(1, 0, 9) == "1 project for both. regions of this size have about 9."
 }
 
 test "Enter in the search goes to the project that is called so" {

@@ -1,0 +1,313 @@
+/// Where everything lies: regions as islands, linked projects near each other in them, and the rest on a ring around it all.
+namespace graph
+
+/// The usual distance between two projects, in units of the map.
+priv const SPACING: f64 = 12.0
+/// The least distance of a project from others that stand for themselves, and of a fork from anything.
+priv const CLOSE: f64 = 7.5
+priv const CLOSE_FORK: f64 = 4.0
+/// The sea between big regions, and between the smaller ones in them.
+priv const SEA: f64 = 44.0
+priv const STRAIT: f64 = 9.0
+/// The map is wider than it is high.
+priv const WIDE: f64 = 1.5
+
+priv const SEED: u64 = 28
+
+@derive(Copy)
+pub struct Spot {
+    x: f64
+    y: f64
+}
+
+/// Dots sorted into squares, to find those near a place without asking all.
+pub struct Squares {
+    size: f64
+    left: f64
+    top: f64
+    wide: u64
+    high: u64
+    first: Vec<u64>
+    next: Vec<u64>
+}
+
+priv fn Squares.new(size: f64, left: f64, top: f64, right: f64, bottom: f64, dots: u64) -> Squares {
+    let wide = ((right - left) / size).to_u64() + 1
+    let high = ((bottom - top) / size).to_u64() + 1
+    Squares { size, left, top, wide, high, first: Vec.filled<u64>(wide * high, NONE), next: Vec.filled<u64>(dots, NONE) }
+}
+
+priv fn Squares.column(s: Squares, x: f64) -> u64 { std.num.min(std.f64.max((x - s.left) / s.size, 0.0).to_u64(), s.wide - 1) }
+
+priv fn Squares.row(s: Squares, y: f64) -> u64 { std.num.min(std.f64.max((y - s.top) / s.size, 0.0).to_u64(), s.high - 1) }
+
+priv fn Squares.put(mut s: Squares, i: u64, x: f64, y: f64) {
+    let at = s.row(y) * s.wide + s.column(x)
+    s.next[i] = s.first[at]
+    s.first[at] = i
+}
+
+priv fn squares_of(x: [f64], y: [f64], size: f64) -> Squares {
+    let left = 1e9f64
+    let top = 1e9f64
+    let right = -1e9f64
+    let bottom = -1e9f64
+    for i in 0..x.len() {
+        left = std.f64.min(left, x[i])
+        right = std.f64.max(right, x[i])
+        top = std.f64.min(top, y[i])
+        bottom = std.f64.max(bottom, y[i])
+    }
+    let s = Squares.new(size, left, top, right, bottom, x.len())
+    for i in 0..x.len() { s.put(i, x[i], y[i]) }
+    s
+}
+
+/// Places the islands: `r` are their radii, `big` the big region of each, `kin` how much they have to do with each other.
+/// Tries a few beginnings and keeps the one that brings kin closest.
+priv fn place_islands(r: [f64], big: [u64], kin: [Vec<f64>]) -> Vec<Spot> {
+    let best: Vec<Spot> = []
+    let least = 1e300
+    for go in 0u64..12 {
+        let spots = islands_from(std.rand.splitmix_word(SEED, go), r, big, kin)
+        let cost = 0.0
+        for a in 0..r.len() {
+            cost += r[a] * 0.4 * std.f64.hypot(spots[a].x / WIDE, spots[a].y)
+            for b in (a + 1)..r.len() {
+                let d = std.f64.hypot(spots[a].x - spots[b].x, spots[a].y - spots[b].y) - r[a] - r[b]
+                cost += std.f64.max(d, 0.0) * (kin[a][b] * std.f64.min(r[a], r[b]) * 0.15 + (if big[a] == big[b] { 40.0 } else { 0.0 }))
+            }
+        }
+        if cost < least {
+            least = cost
+            best = spots.clone()
+        }
+    }
+    best
+}
+
+priv fn islands_from(seed: u64, r: [f64], big: [u64], kin: [Vec<f64>]) -> Vec<Spot> {
+    let n = r.len()
+    let rng = std.rand.seeded(seed)
+    let area = 0.0
+    for a in r { area += a * a }
+    let reach = area.sqrt() * 1.3
+    // The islands of a big region begin together.
+    let homes: Map<u64, Spot> = Map.new()
+    let at: Vec<Spot> = []
+    for a in 0..n {
+        let home = homes.lookup(big[a]) ?? around(rng.unit() * 6.283185307, reach * (0.2 + 0.8 * rng.unit()))
+        homes.insert(big[a], home)
+        let off = around(rng.unit() * 6.283185307, reach * 0.12)
+        at.push(Spot { x: home.x * WIDE + off.x, y: home.y + off.y })
+    }
+    let rounds: u64 = 900
+    for step in 0..rounds {
+        let heat = 1.0 - step.to_f64() / rounds.to_f64()
+        let push: Vec<Spot> = [Spot { x: 0.0 - p.x * 0.012 / WIDE, y: 0.0 - p.y * 0.012 * WIDE } for p in at]
+        for a in 0..n {
+            for b in (a + 1)..n {
+                let dx = at[b].x - at[a].x
+                let dy = at[b].y - at[a].y
+                let d = std.f64.max(std.f64.hypot(dx, dy), 0.01)
+                let same = big[a] == big[b]
+                let room = r[a] + r[b] + (if same { STRAIT } else { SEA })
+                let pull = if d > room {
+                    std.f64.min(d - room, 400.0) * heat * (if same { 0.03 } else { 0.004 * kin[a][b] })
+                } else {
+                    // Near the end nothing may overlap; at first islands can pass through each other.
+                    (d - room) * (0.5 - 0.42 * heat)
+                }
+                // The smaller one gives way.
+                let share = r[b] * r[b] / (r[a] * r[a] + r[b] * r[b])
+                push[a].x += dx / d * pull * share
+                push[a].y += dy / d * pull * share
+                push[b].x -= dx / d * pull * (1.0 - share)
+                push[b].y -= dy / d * pull * (1.0 - share)
+            }
+        }
+        for a in 0..n {
+            at[a].x += push[a].x
+            at[a].y += push[a].y
+        }
+    }
+    at
+}
+
+priv fn around(angle: f64, reach: f64) -> Spot { Spot { x: angle.cos() * reach, y: angle.sin() * reach } }
+
+/// Moves linked projects together and all of them apart, each held by its island. `of` is the island of each dot.
+priv fn relax(net: Net, of: [u64], big: [u64], islands: [Spot], r: [f64]) -> Vec<Spot> {
+    let n = of.len()
+    let rng = std.rand.seeded(SEED)
+    let x: Vec<f64> = []
+    let y: Vec<f64> = []
+    for i in 0..n {
+        let p = around(rng.unit() * 6.283185307, r[of[i]] * rng.unit().sqrt())
+        x.push(islands[of[i]].x + p.x)
+        y.push(islands[of[i]].y + p.y)
+    }
+    let rounds: u64 = 420
+    for step in 0..rounds {
+        let heat = 1.0 - step.to_f64() / rounds.to_f64()
+        let px = Vec.filled<f64>(n, 0.0)
+        let py = Vec.filled<f64>(n, 0.0)
+        for i in 0..n {
+            let c = of[i]
+            for e in net.near[i] {
+                let dx = x[e.to] - x[i]
+                let dy = y[e.to] - y[i]
+                let d = std.f64.max(std.f64.hypot(dx, dy), 0.01)
+                // A link into another island only turns its ends to the shore.
+                let pull = if of[e.to] == c { (d - SPACING) * 0.10 * e.weight } else { std.f64.min(d, 120.0) * 0.006 * e.weight }
+                px[i] += dx / d * pull * heat
+                py[i] += dy / d * pull * heat
+            }
+            let dx = islands[c].x - x[i]
+            let dy = islands[c].y - y[i]
+            let d = std.f64.max(std.f64.hypot(dx, dy), 0.01)
+            let pull = d * 0.004 + (if d > r[c] { (d - r[c]) * 0.25 } else { 0.0 })
+            px[i] += dx / d * pull
+            py[i] += dy / d * pull
+        }
+        let squares = squares_of(x, y, SPACING * 2.0)
+        let firm = 0.25 + 0.25 * (1.0 - heat)
+        for i in 0..n {
+            let column = squares.column(x[i])
+            let row = squares.row(y[i])
+            for v in (if row == 0 { 0u64 } else { row - 1 })..std.num.min(row + 2, squares.high) {
+                for u in (if column == 0 { 0u64 } else { column - 1 })..std.num.min(column + 2, squares.wide) {
+                    let j = squares.first[v * squares.wide + u]
+                    while j != NONE {
+                        if j < i {
+                            let dx = x[j] - x[i]
+                            let dy = y[j] - y[i]
+                            let d = std.f64.hypot(dx, dy)
+                            let room = if of[i] == of[j] { SPACING } else if big[of[i]] == big[of[j]] { SPACING * 1.4 } else { SPACING * 2.0 }
+                            if d < room {
+                                // Two on one spot part to the side that their numbers say.
+                                let ux = if d > 0.001 { dx / d } else { 1.0 }
+                                let uy = if d > 0.001 { dy / d } else { (i % 7).to_f64() - 3.0 }
+                                let push = (room - d) * firm
+                                px[i] -= ux * push
+                                py[i] -= uy * push
+                                px[j] += ux * push
+                                py[j] += uy * push
+                            }
+                        }
+                        j = squares.next[j]
+                    }
+                }
+            }
+        }
+        let most = 2.0 + 16.0 * heat
+        for i in 0..n {
+            let d = std.f64.hypot(px[i], py[i])
+            let by = if d > most { most / d } else { 1.0 }
+            x[i] += px[i] * by
+            y[i] += py[i] * by
+        }
+    }
+    [Spot { x: x[i], y: y[i] } for i in 0..n]
+}
+
+/// The places that are taken. Whole numbers, as they go into the file.
+pub struct Board {
+    squares: Squares
+    x: Vec<f64>
+    y: Vec<f64>
+    placed: Vec<bool>
+    wide: f64
+    high: f64
+    /// The ring: half its width and half its height.
+    ring: Spot
+}
+
+pub fn Board.new(wide: f64, high: f64, ring: Spot, dots: u64) -> Board {
+    Board {
+        squares: Squares.new(SPACING, 0.0, 0.0, wide, high, dots),
+        x: Vec.filled<f64>(dots, 0.0), y: Vec.filled<f64>(dots, 0.0), placed: Vec.filled<bool>(dots, false), wide, high, ring,
+    }
+}
+
+pub fn Board.put(mut b: Board, i: u64, x: f64, y: f64) {
+    b.x[i] = x.round()
+    b.y[i] = y.round()
+    b.placed[i] = true
+    b.squares.put(i, b.x[i], b.y[i])
+}
+
+priv fn Board.is_free(b: Board, x: f64, y: f64, room: f64) -> bool {
+    let at = Spot { x: x.round(), y: y.round() }
+    if at.x < 4.0 || at.y < 4.0 || at.x > b.wide - 4.0 || at.y > b.high - 4.0 { return false }
+    let column = b.squares.column(at.x)
+    let row = b.squares.row(at.y)
+    for v in (if row == 0 { 0u64 } else { row - 1 })..std.num.min(row + 2, b.squares.high) {
+        for u in (if column == 0 { 0u64 } else { column - 1 })..std.num.min(column + 2, b.squares.wide) {
+            let j = b.squares.first[v * b.squares.wide + u]
+            while j != NONE {
+                if std.f64.hypot(b.x[j] - at.x, b.y[j] - at.y) < room { return false }
+                j = b.squares.next[j]
+            }
+        }
+    }
+    true
+}
+
+/// Puts `i` on the free place nearest to `near`, turning outward from step `from`. Answers the step it took.
+pub fn Board.settle(mut b: Board, i: u64, near: Spot, room: f64, from: u64) -> u64 {
+    let k = from
+    while k < 400000 {
+        // The seeds of a sunflower: every step a bit further out, and evenly spread.
+        let p = around(k.to_f64() * 2.399963230, room * 0.6 * k.to_f64().sqrt())
+        if b.is_free(near.x + p.x, near.y + p.y, room) {
+            b.put(i, near.x + p.x, near.y + p.y)
+            return k
+        }
+        k += 1
+    }
+    // A map this full has no better place left.
+    b.put(i, near.x, near.y)
+    k
+}
+
+/// Puts `i` on the ring, where its name says, on the innermost lane with room from `lane` on.
+pub fn Board.to_ring(mut b: Board, i: u64, name: str, lane: u64) {
+    let hash = name_hash(name)
+    let turn = (hash % 1000003).to_f64() / 1000003.0
+    for l in lane..(lane + 60) {
+        let rx = b.ring.x + l.to_f64() * RING_STEP
+        let ry = b.ring.y + l.to_f64() * RING_STEP
+        // About as many places as the lane has room for, and a look at the two on either side.
+        let slots = std.f64.floor(3.14159265 * (3.0 * (rx + ry) - ((3.0 * rx + ry) * (rx + 3.0 * ry)).sqrt()) / RING_STEP)
+        let mine = std.f64.floor(turn * slots)
+        for off in [0.0f64, 1.0, -1.0, 2.0, -2.0] {
+            let p = on_oval((mine + off) / slots, rx, ry)
+            if b.is_free(b.wide / 2.0 + p.x, b.high / 2.0 + p.y, RING_STEP * 0.75) {
+                b.put(i, b.wide / 2.0 + p.x, b.high / 2.0 + p.y)
+                return
+            }
+        }
+    }
+    let p = on_oval(turn, b.ring.x, b.ring.y)
+    let _ = b.settle(i, Spot { x: b.wide / 2.0 + p.x, y: b.high / 2.0 + p.y }, CLOSE_FORK, 0)
+}
+
+priv const RING_STEP: f64 = 9.0
+
+/// A place on an oval, `turn` of the way around. The angle is bent so that equal steps are about equally long.
+priv fn on_oval(turn: f64, rx: f64, ry: f64) -> Spot {
+    let t = turn * 6.283185307
+    let k = (rx - ry) / (rx + ry)
+    let a = t + 0.5 * k * (2.0 * t).sin()
+    Spot { x: a.cos() * rx, y: a.sin() * ry }
+}
+
+/// FNV-1a over the name in small letters, and mixed once more.
+@overflow(wrap)
+priv fn name_hash(name: str) -> u64 {
+    let h: u64 = 14695981039346656037
+    let low = std.text.ascii_lower_str(name)
+    for i in 0..low.len() { h = (h ^ low.byte(i).to_u64()) * 1099511628211 }
+    std.rand.splitmix_mix(h)
+}

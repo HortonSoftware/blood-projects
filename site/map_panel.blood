@@ -241,7 +241,7 @@ priv fn places(s: State, mut v: web.View<Msg>) {
     }
     let all = by_count(s, [r.to_u32() for r in 0..c.atlas.regions.len() if c.leads(r.to_u32())])
     v.ul(key: "regions", class: "links regions") { v => for r in all { item(mut v, "r$r") { v => region_to(s, r, mut v) } } }
-    if c.outside > 0 { v.p(class: "words") { v => v.text("${grouped(c.outside.to_u64())} more lie outside every region: they say too little of what they are.") } }
+    if c.outside > 0 { v.p(class: "words") { v => v.text("${grouped(c.outside.to_u64())} more lie outside every region: they say too little of what they are, or too few are like them.") } }
 }
 
 /// One region: what it is about, what is in it, and what is best known of it.
@@ -301,11 +301,20 @@ priv fn openings(s: State, gaps: Vec<u32>, mut v: web.View<Msg>) {
                     v.el("i") { v => v.text(" × ") }
                     v.span { v => v.text(a.regions[gap.b.to_u64()].name) }
                 }
-                v.p { v => v.text(if gap.near.is_empty() && gap.have == 0 { "nothing listed here joins them." } else if gap.near.is_empty() { "${count_of(gap.have.to_u64(), "link")} between them. regions of this size have about ${grouped(gap.expect.to_u64())}." } else { "only these do both:" }) }
+                v.p { v => v.text(both(gap.have.to_u64(), gap.near.len(), gap.expect.to_u64())) }
                 if !gap.near.is_empty() { v.ul(class: "links told") { v => for i in gap.near { item(mut v, "n$i") { v => told_of(s, i, "", mut v) } } } }
             }
         }
     }
+}
+
+/// How many projects have words of both sides of an opening, before the few of them that are shown.
+priv fn both(have: u64, shown: u64, usual: u64) -> str {
+    if have == 0 { "nothing listed here does both." }
+    else if shown == 0 { "${count_of(have, "project")} for both. regions of this size have about ${grouped(usual)}." }
+    else if shown < have { "${grouped(have)} do both, among them:" }
+    else if have == 1 { "only this one does both:" }
+    else { "only these do both:" }
 }
 
 priv const SHORT: u64 = 6

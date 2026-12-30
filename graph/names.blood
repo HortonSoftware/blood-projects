@@ -1,0 +1,311 @@
+/// Names for the regions, from the words that set each one apart.
+namespace graph
+
+/// Terms that read better in other words when they stand for a whole region.
+priv const NICE: str = """
+markdown-note=markdown;ssh=ssh;
+server-sent-event=live updates;openssh=ssh;mermaid=diagrams;flowchart=diagrams;diagram=diagrams;whiteboard=whiteboards;test-runner=test runners;static-analysis=static analysis
+puzzle-game=puzzle games;headless-browser=browser automation;headless=browser automation;notch=dynamic island;object-storage=object storage;consensus=distributed systems;crdt=distributed systems;css-selector=html and css;html-parser=html and css;jsx=syntax trees;postgresql=postgresql;hyprland=wayland;solana=solana;desktop-environment=wayland
+note-app=notes;wgsl=webgpu;arcade-game=arcade games;fuzzy-finder=search;live-wallpaper=wallpapers;wallpaper=wallpapers;
+agent-harness=coding agents;gltf=3d models;osm=maps and geodata;openstreetmap=maps and geodata;geojson=maps and geodata;epub=ebooks;finance=finance;webgl2=webgl;ast=syntax trees;migration=database migrations;ffmpeg=video;diff=diffs;rss=rss feeds;tensor=tensors;autograd=neural networks;machine-learning=machine learning
+mcp=mcp servers;tui=terminal interfaces;cli=command line tools;gui=graphical interfaces;coding-agent=coding agents;ai-agent=ai agents;agent=ai agents;llm=language models;vm=virtual machines;osdev=operating systems
+http-framework=web frameworks;http-server=web servers;web-game=browser games;macos-menu=menu bar apps;webgl2=webgl;i18n=localization;game=games;game-engine=game engines;game-development=game making;system-monitor=system monitors;menu-bar=menu bar apps;text-editor=text editors
+programming-language=programming languages;compiler=compilers;database=databases;container=containers;emulator=emulators;screen-recorder=screen recording;screenshot=screenshots;web-browser=web browsers;clipboard=clipboards;launcher=launchers
+window-manager=window managers;design-system=design systems;ui-component=ui components;component=ui components;music=music;speech-to-text=speech to text;text-to-speech=text to speech;agent-skill=agent skills;skill=agent skills
+language-server=language servers;package-manager=package managers;video-editor=video editing;image-editor=image editing;note=notes;git=git;kernel=kernels;physics=physics;tokenizer=tokenizers;inference=model inference;static-site-generator=static sites
+data-structure=data structures;algorithm=algorithms;benchmark=benchmarks;linter=linters;parser=parsers;bot=bots;wallet=wallets;trading=trading;blockchain=blockchains;proxy=proxies;python-library=python libraries
+file-manager=file managers;terminal=terminals;keyboard=keyboards;theme=themes;api=apis;http-client=http clients;http=http;test=testing;portfolio=portfolios;website=websites;binding=bindings;sdk=sdks;esp32-s3=microcontrollers;esp32=microcontrollers;full-text-search=full text search;t3-code=t3 code;trackpad=trackpads;email=email;calendar=calendars
+ui-framework=ui frameworks;pull-request=pull requests;github-action=github actions;terminal-emulator=terminal emulators;terminal-multiplexer=terminal multiplexers;multiplexer=terminal multiplexers;hardware-monitor=hardware monitors;resource-monitor=system monitors
+music-player=music players;media-player=media players;task-manager=task managers;file-explorer=file explorers;tiling-window-manager=tiling window managers;qr-code=qr codes;policy-engine=policy engines;pdf-reader=pdf readers;ebook=ebooks;design-tool=design tools
+scripting-language=scripting languages;javascript-engine=javascript engines;neural-network=neural networks;secret=secrets;simulator=simulators;icon=icons;font=fonts;desktop-pet=desktop pets;interpreter=interpreters;crawler=crawlers;image-viewer=image viewers
+cloudflare-worker=cloudflare workers;android-app=android apps;ai-assistant=ai assistants;reverse-proxy=reverse proxies;microvm=micro vms;elf=elf binaries;mod=mods;awesome=awesome lists;3d=3d graphics;2d=2d graphics;json=json;image=images;eda=chip design;3d-engine=3d engines
+bpe=tokenizers;pcap=packet capture;dsp=sound processing;synthesizer=synthesizers;tower-defense=tower defense;physics-engine=physics engines;git-worktree=git worktrees;worktree=git worktrees;macos-menu=menu bar apps;clipboard-manager=clipboards;clipboard-history=clipboards
+full-stack=full stack web;ethereum=ethereum;gis=maps and geodata;geospatial=maps and geodata;visualization=charts;chart=charts;validator=validators;parser-generator=parsers;spreadsheet=spreadsheets;component-library=ui components;cron=scheduled jobs;scheduler=schedulers
+durable-execution=durable workflows;durable-workflow=durable workflows;workflow-engine=durable workflows;workflow=workflows;disk-space=disk space;disk-usage=disk space;osint=osint;tree-sitter=syntax trees;code-search=code search;datetime=dates and times;video=video;mac-awake=keep awake apps;node-module=node modules;native-ui=native ui;text-processing=text processing;api-framework=web frameworks;media-foundation=windows media;ui=ui components;motion-graphic=motion graphics;graphic=graphics;database-client=database clients;flight-recorder=flight recorders;iso-20022=payments;payment=payments;api-key=api keys;distributed-system=distributed systems;api-client=api clients;dockerfile=containers;vault=obsidian notes;obsidian=obsidian notes
+formal-verification=formal verification;game-boy=emulators;icalendar=calendars;design-tokens=design systems
+"""
+
+/// True of projects everywhere, so no region is named after them.
+priv const NO_NAME: str = """
+dashboard verification zip phone iphone cache
+workspace omarchy memory-optimization
+schema aws storage chat
+whitespace book slug metal zombie api-key qemu arcade raft
+glb actor doom harness token algorithm algorithms gpu cpu wallpaper scripting jinja2 cleaner grep
+liquid graphic llama cpp rs row library memory matrix extension vscode-extension reactive rune challenge s3 cleanup compositor llm-router
+macos linux windows window unix encoding anthropic openai skill apple silicon apple-silicon cross-platform local offline local-first self-hosted performance zero-unsafe zero-dependency open-source server client desktop mobile web app web-app native-app macos-app desktop-app windows-app mac-app
+developer-tool dev-tool productivity interactive control machine computer screen data text model runtime interface output input typed bound object value key account message request response content usage shared share public private privacy
+webassembly wasm rust python typescript javascript node go c c++ java swift browser windows-11 windows-10 win32 macos-arm64 step point space event task process action page site command deterministic concurrent async parallel ai original quality production
+auto automatic static dynamic visual virtual report rule device host session protocol format generator manager viewer editor reader builder runner tracker explorer recorder monitor player map view index tree table log history tab panel bar menu button card feed board layer block draw drawn drawing drawing
+hosted coding scratch from-scratch generation management compiled ti drop write-up day rebuilt reimplementation artificial-intelligence ai-tool generative-ai system-programming systems-programming tokio pi self pulse import edit play support drive move fetch node-api process-tree template-engine file-format workflow scientific-computing good-first-issue pip onnx-runtime onnx tui-app identical-output resource-monitor
+"""
+
+/// Wider subjects, for the big regions: a name and the terms that make it true of a project.
+priv const BROAD: str = """
+web=rss,web browsers,crawlers,discord,apis,sdks,web frameworks,web servers,cloudflare workers,openapi,rest,graphql,http clients,static sites,cms,crud,router,routing,web development,websites,sse,websocket,full stack web,frontend,backend,ssr,middleware,htmx,http
+coding agents=coding agents,claude code,codex,opencode,agent skills,mcp servers,ai agents,harness,agent harness,cursor,token usage
+desktop apps=keyboards,bluetooth,icons,system monitors,disk space,task managers,trackpads,android apps,desktop environment,hyprland,menu bar apps,launchers,file managers,file explorers,screenshots,screen recording,clipboards,window managers,tiling window managers,wayland,taskbar,wallpaper,window switcher,finder,dock,desktop pets
+games=games,game engines,browser games,tetris,arcade game,puzzle game,roguelike,tower defense,horror game,strategy game,game making,godot,chess,idle game,incremental game,platformer,multiplayer
+3d and graphics=webgpu,fluid simulation,3d graphics,2d graphics,webgl2,webgl,webgpu,vulkan,shader,ray tracing,opengl,3d engines,graphics,3d printing,cad
+databases=search,object storage,migration,sql,sqlite,postgresql,mysql,mongodb,redis,duckdb,orm,parquet,storage engine,key value store,vector search,full text search
+systems=observability,opentelemetry,durable workflows,distributed systems,kernels,microcontrollers,bare metal,scheduled jobs,operating systems,kernels,micro vms,containers,virtual machines,hypervisor,kubernetes,bootloader,uefi,risc v,sandbox,docker
+security=security,authorization,secrets,cryptography,authentication,oauth2,jwt,post quantum,policy engines,vulnerability,password manager,passkey
+networking=bittorrent,peer to peer,file transfer,dns,proxies,reverse proxies,vpn,wireguard,ssh,remote desktop,quic,tcp,udp,mqtt,packet capture,tunnel
+media=images,jpeg,webp,fonts,qr codes,image viewers,image editing,pixel art,motion graphics,screen recording,music,video,audio,music players,media players,video editing,ffmpeg,youtube,synthesizers,spotify,podcast,midi,codec,media player,player
+language models=language models,model inference,machine learning,neural networks,tensors,tokenizers,gguf,cuda,transformer,embedding,llama cpp,rag
+speech=speech to text,text to speech,voice,whisper,push to talk
+terminals=terminal emulators,terminal multiplexers,shell,tmux,pty,zsh,terminals
+learning=awesome lists,exercises,tutorial,curated list,education,tutorials
+code tools=syntax highlighting,text editors,test runner,benchmarks,bindgen,formal verification,localization,testing,command line tools,compilers,programming languages,interpreters,parsers,scripting languages,javascript engines,language servers,static analysis,linters,syntax trees,bytecode,type checker,wasm runtime
+git and github=git,github,pull requests,github actions,code review,git worktrees,ci,ci cd,diff,commit
+documents=email,smtp,markdown,obsidian notes,notes,note taking,spreadsheets,pdf readers,pdf,docx,csv,latex,ebooks,documents,calendars
+science and maths=maps and geodata,numerical computing,statistics,simulators,physics,bioinformatics,scientific computing,charts,linear algebra,optimization,math,astronomy,chemistry
+money=ledger,banking,stock,crypto,bank,portfolio,trading,payments,finance,accounting,blockchains,ethereum,solana,wallets,bitcoin,invoice,backtesting
+testing=testing,differential testing,fuzzing,load testing,test runner,mutation testing,property based testing,fault injection,browser automation
+"""
+
+/// Fewer than this share of a region is no reason for its name.
+priv const TRUE_FOR: f64 = 0.34
+/// As many projects of one owner count in full; more of them share those votes.
+priv const LOUD: f64 = 3.0
+/// The longest name of a big region, and of a smaller one.
+priv const LONGEST_BIG: u64 = 22
+priv const LONGEST: u64 = 26
+
+pub struct Tongue {
+    nice: Map<str, str>
+    /// The wider subjects that a name counts for.
+    broad: Map<str, Vec<str>>
+    wide: Set<str>
+    never: Set<str>
+}
+
+pub fn Tongue.new() -> Tongue {
+    let nice: Map<str, str> = Map.new()
+    for line in NICE.lines() {
+        for pair in line.split(";") {
+            let halves = pair.split("=")
+            if halves.len() == 2 { nice.insert(halves[0].clone(), halves[1].clone()) }
+        }
+    }
+    let never: Set<str> = Set.new()
+    for w in pieces(NO_NAME) { let _ = never.insert(w.clone()) }
+    let broad: Map<str, Vec<str>> = Map.new()
+    let wide: Set<str> = Set.new()
+    for line in BROAD.lines() {
+        let halves = line.split("=")
+        if halves.len() != 2 { continue }
+        let _ = wide.insert(halves[0].clone())
+        for w in halves[1].split(",") { broad.push_entry(w.clone(), halves[0].clone()) }
+    }
+    Tongue { nice, broad, wide, never }
+}
+
+pub fn Tongue.say(t: Tongue, term: str) -> str { t.nice.lookup(term) ?? term.replace("-", " ") }
+
+/// A term and how well it speaks for a region.
+@derive(Copy)
+priv struct Claim {
+    term: u64
+    /// The share of the region that says it.
+    share: f64
+    score: f64
+}
+
+/// For each group, the terms that most of it says and few others do. What one owner has many of counts less each time.
+priv fn claims_of(lex: Lexicon, of: [u64], count: u64, tongue: Tongue) -> Vec<Vec<Claim>> {
+    let inside: Vec<Map<u64, f64>> = [Map.new() for i in 0..count]
+    let total = Vec.filled<f64>(count, 0.0)
+    let everywhere = Vec.filled<f64>(lex.terms.len(), 0.0)
+    let by_owner: Map<u64, u64> = Map.new()
+    for i in 0..of.len() {
+        if of[i] == NONE { continue }
+        let key = of[i] * 1000000 + lex.owner[i]
+        by_owner.insert(key, (by_owner.lookup(key) ?? 0) + 1)
+    }
+    let all = 0.0
+    for i in 0..of.len() {
+        let c = of[i]
+        if c == NONE { continue }
+        let mine = (by_owner.lookup(c * 1000000 + lex.owner[i]) ?? 1).to_f64()
+        let vote = std.f64.min(1.0, LOUD / mine)
+        total[c] += vote
+        all += vote
+        for h in lex.hits[i] {
+            let say = vote * (if h.name_only { 0.4 } else { std.f64.min(1.0, 0.5 + lex.terms[h.term].weight) })
+            inside[c].insert(h.term, (inside[c].lookup(h.term) ?? 0.0) + say)
+            everywhere[h.term] += say
+        }
+    }
+    let out: Vec<Vec<Claim>> = []
+    for c in 0..count {
+        let claims: Vec<Claim> = []
+        for t in inside[c].keys_view() {
+            let term = lex.terms[t]
+            let here = inside[c].lookup(t) ?? 0.0
+            if term.is_package || here < 2.0 || (term.owners < 2 && here < total[c] * 0.25) || tongue.never.contains(term.text) { continue }
+            let share = here / std.f64.max(total[c], 1.0)
+            let lift = share / std.f64.max(everywhere[t] / std.f64.max(all, 1.0), 1e-9)
+            if lift <= 1.5 { continue }
+            let subject = if term.is_subject { 1.0 } else if term.text.contains("-") { 0.8 } else { 0.45 }
+            let score = share * std.f64.ln(lift) * subject * (if term.weak { 0.8 } else { 1.0 }) * (if term.text.contains("-") { 1.25 } else { 1.0 })
+            claims.push(Claim { term: t, share, score })
+        }
+        claims.sort_by { a, b => if a.score > b.score { .Less } else if a.score < b.score { .Greater } else { a.term.cmp(b.term) } }
+        out.push(claims)
+    }
+    out
+}
+
+/// The words of a region for the page, without saying one thing twice.
+priv fn words_for(lex: Lexicon, claims: [Claim], tongue: Tongue) -> Vec<str> {
+    let out: Vec<str> = []
+    let taken: Vec<str> = []
+    for c in claims {
+        if out.len() == 6 { break }
+        let text = lex.terms[c.term].text
+        if says_again(taken, text) { continue }
+        taken.push(text.clone())
+        out.push(text.replace("-", " "))
+    }
+    out
+}
+
+priv fn says_again(taken: [str], text: str) -> bool {
+    for t in taken {
+        if overlap(t, text) || t.starts_with(text) || text.starts_with(t) { return true }
+    }
+    false
+}
+
+/// What regions can be named after: the terms that mean one thing are one subject.
+pub struct Subjects {
+    names: Vec<str>
+    /// The subjects of each term: its own, and the wider ones it counts for.
+    of_term: Vec<Vec<u64>>
+    is_broad: Vec<bool>
+    /// Whether a wider subject is the better name, as for a big region, or only the last resort.
+    broad_first: bool
+}
+
+pub fn Subjects.new(lex: Lexicon, tongue: Tongue, broad_first: bool) -> Subjects {
+    let ids: Map<str, u64> = Map.new()
+    let names: Vec<str> = []
+    let of_term: Vec<Vec<u64>> = []
+    for t in lex.terms {
+        let mine: Vec<u64> = []
+        if !t.is_package && !tongue.never.contains(t.text) {
+            let name = tongue.say(t.text)
+            let all: Vec<str> = tongue.broad.lookup(name) ?? []
+            if t.is_subject || t.text.contains("-") || tongue.nice.contains(t.text) { all.push(name) }
+            for n in all {
+                let id = ids.lookup(n) ?? names.len()
+                if id == names.len() {
+                    ids.insert(n.clone(), id)
+                    names.push(n.clone())
+                }
+                if !mine.contains(id) { mine.push(id) }
+            }
+        }
+        of_term.push(mine)
+    }
+    let is_broad = [tongue.wide.contains(n) for n in names]
+    Subjects { names, of_term, is_broad, broad_first }
+}
+
+/// The subjects a project names, each once.
+pub fn Subjects.named_by(s: Subjects, hits: [Hit]) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for h in hits {
+        for id in s.of_term[h.term] {
+            if !out.contains(id) { out.push(id) }
+        }
+    }
+    out
+}
+
+@derive(Copy)
+priv struct Topic {
+    id: u64
+    /// The share of the region that names it, with every owner heard but none louder than the others.
+    share: f64
+    score: f64
+}
+
+/// How much each project counts in its region: many of one owner share a few votes.
+priv fn votes_in(owner: [u64], of: [u64]) -> Vec<f64> {
+    let mine: Map<u64, u64> = Map.new()
+    for i in 0..of.len() {
+        if of[i] == NONE { continue }
+        let key = of[i] * 1000000 + owner[i]
+        mine.insert(key, (mine.lookup(key) ?? 0) + 1)
+    }
+    [if of[i] == NONE { 0.0 } else { std.f64.min(1.0, LOUD / (mine.lookup(of[i] * 1000000 + owner[i]) ?? 1).to_f64()) } for i in 0..of.len()]
+}
+
+/// For each region the subjects that are true of at least `TRUE_FOR` of it, by heads and by votes, the best first.
+priv fn topics_of(lex: Lexicon, subjects: Subjects, of: [u64], count: u64) -> Vec<Vec<Topic>> {
+    let votes = votes_in(lex.owner, of)
+    let heads: Vec<Map<u64, f64>> = [Map.new() for c in 0..count]
+    let said: Vec<Map<u64, f64>> = [Map.new() for c in 0..count]
+    let size = Vec.filled<f64>(count, 0.0)
+    let total = Vec.filled<f64>(count, 0.0)
+    let everywhere = Vec.filled<f64>(subjects.names.len(), 0.0)
+    let all: f64 = 0.0
+    for i in 0..of.len() {
+        let c = of[i]
+        if c == NONE { continue }
+        size[c] += 1.0
+        total[c] += votes[i]
+        all += votes[i]
+        for id in subjects.named_by(lex.hits[i]) {
+            heads[c].insert(id, (heads[c].lookup(id) ?? 0.0) + 1.0)
+            said[c].insert(id, (said[c].lookup(id) ?? 0.0) + votes[i])
+            everywhere[id] += votes[i]
+        }
+    }
+    let out: Vec<Vec<Topic>> = []
+    for c in 0..count {
+        let mine: Vec<Topic> = []
+        for id in said[c].keys_view() {
+            let share = (said[c].lookup(id) ?? 0.0) / std.f64.max(total[c], 1.0)
+            if share < TRUE_FOR || (heads[c].lookup(id) ?? 0.0) < TRUE_FOR * size[c] { continue }
+            let lift = share * std.f64.max(all, 1.0) / std.f64.max(everywhere[id], 1.0)
+            if lift <= 1.5 { continue }
+            mine.push(Topic { id, share, score: share * std.f64.ln(lift) })
+        }
+        mine.sort_by { a, b =>
+            if subjects.is_broad[a.id] != subjects.is_broad[b.id] { return if subjects.is_broad[a.id] == subjects.broad_first { .Less } else { .Greater } }
+            if a.score > b.score { .Less } else if a.score < b.score { .Greater } else { a.id.cmp(b.id) }
+        }
+        out.push(mine)
+    }
+    out
+}
+
+/// The best name that is short enough and that nobody has yet, or `""`.
+priv fn name_from(topics: [Topic], subjects: Subjects, used: Set<str>, longest: u64) -> str {
+    for t in topics {
+        let name = subjects.names[t.id].clone()
+        if name.len() <= longest && !used.contains(name) { return name }
+    }
+    ""
+}
+
+/// "3d and graphics" as it stands in an address: "3d-and-graphics". Never one that is taken.
+priv fn slug_from(name: str, mut taken: Set<str>) -> str {
+    let plain = ""
+    for i in 0..name.len() {
+        let b = name.byte(i)
+        if std.text.is_ascii_alnum(b) { std.text.push_scalar(mut plain, std.text.ascii_lower(b).to_u32()) } else if !plain.is_empty() && !plain.ends_with("-") { plain.push("-") }
+    }
+    if plain.ends_with("-") { plain = plain[..plain.len() - 1].clone() }
+    if plain.is_empty() { plain = "region" }
+    let slug = plain.clone()
+    let n: u64 = 2
+    while !taken.insert(slug.clone()) {
+        slug = "$plain-$n"
+        n += 1
+    }
+    slug
+}

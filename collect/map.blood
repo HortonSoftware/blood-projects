@@ -1,0 +1,37 @@
+/// Makes `docs/map.json` from the list: where each project lies on the map, and what joins it to others.
+namespace collect
+
+priv fn is_set(flag: Option<u64>) -> bool { flag is .Some(_) }
+
+priv fn for_map(rows: [Row]) -> Vec<graph.Project> {
+    [graph.Project {
+        name: r.name.clone(),
+        description: r.description.clone(),
+        topics: r.topics.clone(),
+        kinds: r.kinds.clone(),
+        packages: r.packages.clone(),
+        community: r.community.clone(),
+        parent: r.parent.clone(),
+        follows: is_set(r.fork) || is_set(r.copy) || is_set(r.archived),
+    } for r in rows]
+}
+
+/// The map that was made from `old`, if there is one.
+priv fn map_before(path: str, old: Option<Site>) -> Option<graph.Before> needs { std.sys.Fs } fails { Stop } {
+    let there = std.sys.Fs.exists(path) catch { e => fail Stop { why: "$path: ${e.kind.message()}" } }
+    let .Some(site) = old else { return .None }
+    if !there { return .None }
+    let drawing: graph.Drawing = read_json(path)?
+    // One from another list puts everybody in somebody else's place.
+    if drawing.captured_at != site.captured_at || drawing.x.len() != site.projects.len() { return .None }
+    .Some(graph.Before { names: [r.name.clone() for r in site.projects], drawing })
+}
+
+/// Makes the map of `site` and writes it.
+priv fn write_map(path: str, site: Site, before: Option<graph.Before>) needs { std.sys.Fs, std.sys.Stdio } fails { Stop } {
+    let map = graph.draw(site.captured_at, for_map(site.projects), before)
+    let text = std.json.encode(map)
+    write_file(path, text)?
+    let zipped = std.compress.gzip.compress_level(std.bytes.of_str(text), 6)
+    say("map: ${map.regions.len()} regions, ${map.links.alike.len() / 3} pairs about the same thing, ${map.gaps.len()} gaps, ${zipped.len() / 1000} KB gzipped")
+}

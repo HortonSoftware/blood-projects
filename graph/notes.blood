@@ -1,0 +1,69 @@
+/// What a person has said about the map, by hand. It is the only file to change for that.
+namespace graph
+
+/// `slug = name` for a region that goes by a wrong name or by none. Nothing after the `=` takes the name away. The slug is the one in
+/// `docs/map.json`. A line whose region is no longer there does nothing.
+priv const NAMES: str = """
+cli = other command line tools
+agent = other agent tools
+game = other games
+terminal = other terminal tools
+sdk = apis and http
+container = containers and vms
+minecraft-2 = more minecraft mods
+marrow = marrow mods
+llm = language model tools
+payment = payments and finance
+security-2 = secrets and sign-in
+component = ui component kits
+live-wallpaper = wallpapers
+bluetooth = small devices
+window-11 = windows 11
+luau = scripting languages
+abi = c and rust interop
+ffi = language bindings
+query = query tools
+evm = ethereum
+object-storage = databases from scratch
+uefi = boot and bare metal
+gateway = llm gateways
+mqtt = message brokers
+smtp = sending mail
+3d-and-graphics = gpu graphics
+"""
+
+/// Openings somebody has read against the descriptions, as `slug / slug`. Only these are shown, and only while the numbers still say so.
+priv const OPENINGS: str = """
+ai-agents / charts
+mcp-servers / system-monitors
+mcp-servers / clipboards
+search / android
+search / audio
+markdown / android
+3d-graphics / diffs
+video / markdown
+"""
+
+pub struct Notes {
+    names: Map<str, str>
+    /// Both ways round.
+    openings: Set<str>
+}
+
+pub fn Notes.new() -> Notes { Notes.read(NAMES, OPENINGS) }
+
+pub fn Notes.read(names: str, openings: str) -> Notes {
+    let notes = Notes { names: Map.new(), openings: Set.new() }
+    for line in names.split("\n") {
+        let sides = line.split("=")
+        if sides.len() == 2 { notes.names.insert(sides[0].trim().clone(), sides[1].trim().clone()) }
+    }
+    for line in openings.split("\n") {
+        let sides = line.split("/")
+        if sides.len() != 2 { continue }
+        let (a, b) = (sides[0].trim(), sides[1].trim())
+        let _ = notes.openings.insert("$a/$b")
+        let _ = notes.openings.insert("$b/$a")
+    }
+    notes
+}

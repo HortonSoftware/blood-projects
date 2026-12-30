@@ -1,0 +1,117 @@
+/// Openings: two subjects that go with the same other subjects, and yet hardly anything listed does both.
+namespace graph
+
+/// How many openings the map tells of, and how many of them one region may be in.
+priv const MOST_GAPS: u64 = 8
+priv const GAPS_EACH: u64 = 2
+/// Where fewer than this would be usual, having none is no news.
+priv const WORTH: f64 = 2.5
+/// More than this share of what is usual is no opening.
+priv const HARDLY: f64 = 0.34
+
+@derive(Copy)
+priv struct Opening {
+    a: u64
+    b: u64
+    expect: f64
+    score: f64
+}
+
+/// What a small region is about, and whose projects say that they are about it too, wherever they are on the map.
+priv struct Theme {
+    place: u64
+    /// Projects in the order of the list.
+    who: Vec<u64>
+    owners: Set<u64>
+}
+
+/// The openings among the small regions that have a name. `subject` is what each region is named after, `NONE` for one that has no such thing.
+priv fn find_gaps(lex: Lexicon, regions: [Region], subject: [u64], subjects: Subjects, projects: [Project], notes: Notes) -> Vec<Gap> {
+    let themes = themes_of(lex, regions, subject, subjects, projects)
+    let n = themes.len()
+    let both: Vec<Vec<f64>> = [Vec.filled<f64>(n, 0.0) for a in 0..n]
+    let seen: f64 = 0.0
+    let chance: f64 = 0.0
+    let whole = std.f64.max(lex.owners.to_f64(), 1.0)
+    for a in 0..n {
+        for b in (a + 1)..n {
+            let k = who_does_both(lex, themes[a], subject[themes[b].place], subjects).len().to_f64()
+            both[a][b] = k
+            both[b][a] = k
+            seen += k
+            chance += themes[a].owners.len().to_f64() * themes[b].owners.len().to_f64() / whole
+        }
+    }
+    // Subjects of the same size meet this often on average.
+    let usual = seen / std.f64.max(chance, 1.0) / whole
+    let ties: Vec<Vec<f64>> = [ties_of(themes, both, usual, a) for a in 0..n]
+    let found: Vec<Opening> = []
+    for a in 0..n {
+        for b in (a + 1)..n {
+            if !notes.openings.contains("${regions[themes[a].place].slug}/${regions[themes[b].place].slug}") { continue }
+            let expect = usual * themes[a].owners.len().to_f64() * themes[b].owners.len().to_f64()
+            if expect < WORTH || both[a][b] > expect * HARDLY { continue }
+            let common = 0.0
+            for c in 0..n { common += ties[a][c] * ties[b][c] }
+            found.push(Opening { a, b, expect, score: common * (expect - both[a][b]) / expect.sqrt() })
+        }
+    }
+    found.sort_by { p, q => if p.score > q.score { .Less } else if p.score < q.score { .Greater } else { match p.a.cmp(q.a) { .Equal => p.b.cmp(q.b), o => o } } }
+    let used = Vec.filled<u64>(n, 0)
+    let gaps: Vec<Gap> = []
+    for o in found {
+        if gaps.len() == MOST_GAPS { break }
+        if used[o.a] >= GAPS_EACH || used[o.b] >= GAPS_EACH { continue }
+        used[o.a] += 1
+        used[o.b] += 1
+        let near = who_does_both(lex, themes[o.a], subject[themes[o.b].place], subjects)
+        gaps.push(Gap { a: themes[o.a].place, b: themes[o.b].place, have: near.len(), expect: o.expect.round().to_u64(), near: [near[k] for k in 0..std.num.min(4, near.len())] })
+    }
+    gaps
+}
+
+priv fn themes_of(lex: Lexicon, regions: [Region], subject: [u64], subjects: Subjects, projects: [Project]) -> Vec<Theme> {
+    let themes: Vec<Theme> = []
+    let at: Map<u64, u64> = Map.new()
+    for g in 0..regions.len() {
+        if subject[g] == NONE || regions[g].name.is_empty() || at.contains(subject[g]) { continue }
+        at.insert(subject[g], themes.len())
+        themes.push(Theme { place: g, who: [], owners: Set.new() })
+    }
+    for i in 0..projects.len() {
+        if projects[i].follows { continue }
+        for id in subjects.named_by([h for h in lex.hits[i] if !h.name_only]) {
+            if at.lookup(id) is .Some(k) {
+                themes[k].who.push(i)
+                let _ = themes[k].owners.insert(lex.owner[i])
+            }
+        }
+    }
+    themes
+}
+
+/// Whether a project says that it is about this too. Only what its name says doesn't count.
+priv fn joins(lex: Lexicon, subjects: Subjects, i: u64, id: u64) -> bool { subjects.named_by([h for h in lex.hits[i] if !h.name_only]).contains(id) }
+
+/// The projects of a theme that are about another subject as well, one for each owner.
+priv fn who_does_both(lex: Lexicon, theme: Theme, id: u64, subjects: Subjects) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let owners: Set<u64> = Set.new()
+    for i in theme.who {
+        if joins(lex, subjects, i, id) && owners.insert(lex.owner[i]) { out.push(i) }
+    }
+    out
+}
+
+/// Which other themes a theme meets more often than is usual, as a direction of length 1.
+priv fn ties_of(themes: [Theme], both: [Vec<f64>], usual: f64, a: u64) -> Vec<f64> {
+    let out: Vec<f64> = []
+    let length = 0.0
+    for c in 0..themes.len() {
+        let expect = usual * themes[a].owners.len().to_f64() * themes[c].owners.len().to_f64()
+        let tie = if c == a || both[a][c] < 2.0 { 0.0 } else { std.f64.ln(1.0 + both[a][c] / std.f64.max(expect, 0.5)) }
+        out.push(tie)
+        length += tie * tie
+    }
+    [if length > 0.0 { t / length.sqrt() } else { 0.0 } for t in out]
+}

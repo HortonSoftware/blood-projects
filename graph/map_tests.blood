@@ -1,0 +1,115 @@
+namespace graph
+
+priv fn a_project(name: str, description: str, topics: [str]) -> Project {
+    Project { name: name.clone(), description: description.clone(), topics: [t.clone() for t in topics], kinds: [], packages: [], community: [], parent: "", follows: false }
+}
+
+/// Four subjects with thirty projects each, two that are about nothing, a fork, and a fork of what isn't listed.
+priv fn a_world() -> Vec<Project> {
+    let subjects = [
+        ("terminal emulator", "tmux", ["ligatures", "scrollback", "sixel graphics"]),
+        ("speech to text", "whisper", ["dictation", "microphone", "transcripts"]),
+        ("chess engine", "stockfish", ["endgame tables", "opening book", "bitboards"]),
+        ("static site generator", "markdown", ["front matter", "blog feeds", "sitemaps"]),
+    ]
+    let all: Vec<Project> = []
+    for s in 0..subjects.len() {
+        let (what, word, more) = subjects[s]
+        for k in 0u64..30 {
+            all.push(a_project("owner$s-$k/thing$s-$k", "A $what with ${more[k % 3]} and ${more[(k / 3) % 3]}", [what.replace(" ", "-"), word.clone()]))
+        }
+    }
+    all.push(a_project("quiet/one", "", []))
+    all.push(a_project("quiet/two", "Written in Blood", []))
+    let fork = a_project("forker/thing0-0", "A terminal emulator with ligatures", ["terminal-emulator", "tmux"])
+    fork.parent = "Owner0-0/Thing0-0"
+    fork.follows = true
+    all.push(fork)
+    let stray = a_project("forker/stray", "", [])
+    stray.parent = "not/listed"
+    stray.follows = true
+    all.push(stray)
+    all
+}
+
+priv fn names_in(projects: [Project]) -> Vec<str> { [p.name.clone() for p in projects] }
+
+priv fn spots_of(d: Drawing) -> Set<(i64, i64)> {
+    let spots: Set<(i64, i64)> = Set.new()
+    for i in 0..d.x.len() { let _ = spots.insert((d.x[i], d.y[i])) }
+    spots
+}
+
+test "each subject becomes a region with a name of its own" {
+    let world = a_world()
+    let d = draw("now", world, .None)
+    let whole = d.regions.filter { r => r.level == 0 }
+    assert whole.len() == 4
+    for s in 0u64..4 {
+        for k in 1u64..30 { assert d.r[s * 30 + k] == d.r[s * 30] }
+        for t in 0..s { assert d.r[t * 30] != d.r[s * 30] }
+    }
+    let names: Set<str> = Set.new()
+    let slugs: Set<str> = Set.new()
+    for r in d.regions {
+        assert names.insert(r.name.clone())
+        assert !r.name.is_empty()
+        assert slugs.insert(r.slug.clone()) && !r.slug.is_empty() && !r.slug.contains(" ")
+    }
+}
+
+test "every project has a spot of its own on the map" {
+    let d = draw("now", a_world(), .None)
+    assert spots_of(d).len() == d.x.len()
+    for i in 0..d.x.len() { assert d.x[i] >= 0 && d.y[i] >= 0 && d.x[i] <= d.size[0] && d.y[i] <= d.size[1] }
+}
+
+/// How far from the middle, where the ring is at 1.
+priv fn far_out(d: Drawing, i: u64) -> f64 {
+    std.f64.hypot((d.x[i] - d.size[0] / 2).to_f64() / d.ring[0].to_f64(), (d.y[i] - d.size[1] / 2).to_f64() / d.ring[1].to_f64())
+}
+
+test "projects without a link lie on the ring, and a fork lies by its parent" {
+    let d = draw("now", a_world(), .None)
+    assert d.r[120] == -1 && d.r[121] == -1
+    assert far_out(d, 120) > 0.97 && far_out(d, 121) > 0.97 && far_out(d, 123) > 0.97
+    for i in 0u64..120 { assert far_out(d, i) < 0.97 }
+    assert d.r[122] == d.r[0]
+    assert std.f64.hypot((d.x[122] - d.x[0]).to_f64(), (d.y[122] - d.y[0]).to_f64()) < 30.0
+}
+
+test "the same list gives the same map, with and without the map before" {
+    let world = a_world()
+    let first = std.json.encode(draw("now", world, .None))
+    assert std.json.encode(draw("now", world, .None)) == first
+    assert std.json.encode(draw("now", world, .Some(Before { names: names_in(world), drawing: draw("now", world, .None) }))) == first
+}
+
+test "a new project and one that is gone leave the others where they were" {
+    let world = a_world()
+    let before = draw("now", world, .None)
+    let next: Vec<Project> = [p.clone() for p in world if p.name != "owner1-7/thing1-7"]
+    next.insert(0, a_project("late/comer", "A chess engine with an opening book", ["chess-engine", "stockfish"]))?
+    let after = draw("later", next, .Some(Before { names: names_in(world), drawing: before.clone() }))
+    for i in 1..next.len() {
+        let was = if i <= 37 { i - 1 } else { i }
+        assert (after.x[i], after.y[i]) == (before.x[was], before.y[was])
+    }
+    assert after.regions[after.r[0].to_u64()].name == before.regions[before.r[60].to_u64()].name
+    for i in 1u64..100 { assert after.regions[after.r[i + 1].to_u64()].slug == before.regions[before.r[if i < 37 { i } else { i + 1 }].to_u64()].slug }
+    assert spots_of(after).len() == next.len()
+}
+
+test "a list that is much longer gets a map from nothing" {
+    let world = a_world()
+    let part = world[..60].clone()
+    let before = Before { names: names_in(part), drawing: draw("now", part, .None) }
+    assert std.json.encode(draw("later", world, .Some(before))) == std.json.encode(draw("later", world, .None))
+}
+
+test "an empty list and a list of one still give a map" {
+    let none = draw("now", [], .None)
+    assert none.x.is_empty() && none.regions.is_empty() && none.gaps.is_empty()
+    let one = draw("now", [a_project("a/b", "A chess engine", [])], .None)
+    assert one.r == [-1]
+}

@@ -29,6 +29,10 @@ pub struct BuildOptions {
     pub only: bool
 }
 
+/// Make docs/map.json again from docs/projects.json, without reading anything else.
+@derive(Copy, cli.Command)
+pub struct MapOptions {}
+
 /// Compare two lists, field by field.
 @derive(cli.Command)
 pub struct CompareOptions {
@@ -44,6 +48,7 @@ pub enum Command {
     Refresh(RefreshOptions)
     Fetch(FetchOptions)
     Build(BuildOptions)
+    Map(MapOptions)
     Compare(CompareOptions)
 }
 
@@ -61,6 +66,12 @@ priv fn run(command: Command) needs { std.sys.Fs, std.sys.Stdio, std.sys.Process
             fetch(FetchPlan { folder: if only.is_empty() { ".cache" } else { ".cache/only" }, fresh: o.fresh, only, list: "docs/projects.json" })?
         }
         .Build(o) => write_site(files_for(o.only), o)?
+        .Map(_) => {
+            let files = files_for(false)
+            let list = list_at(files.site)?
+            let .Some(site) = list else { fail Stop { why: "There is no ${files.site} yet" } }
+            write_map(files.map, site, map_before(files.map, list_at(files.site)?)?)?
+        }
         .Compare(o) => {
             let n = compare_files(o.old, o.new)?
             if n > 0 { fail Stop { why: "$n differences" } }
@@ -71,7 +82,7 @@ priv fn run(command: Command) needs { std.sys.Fs, std.sys.Stdio, std.sys.Process
 
 /// A small try has a folder of its own, so it can't take the place of a full read.
 priv fn files_for(only: bool) -> Files {
-    if only { Files { raw: ".cache/only/raw.json", site: ".cache/only/projects.json" } } else { Files { raw: ".cache/raw.json", site: "docs/projects.json" } }
+    if only { Files { raw: ".cache/only/raw.json", site: ".cache/only/projects.json", map: ".cache/only/map.json" } } else { Files { raw: ".cache/raw.json", site: "docs/projects.json", map: "docs/map.json" } }
 }
 
 /// The names in "owner/name,owner/name".

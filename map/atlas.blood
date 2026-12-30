@@ -37,12 +37,14 @@ pub struct Region {
     pub within: u32 = 0
 }
 
-/// Two busy regions with less between them than chance would give.
+/// Two regions that fewer projects do both of than is usual.
 pub struct Gap {
     pub a: u32 = 0
     pub b: u32 = 0
+    /// How many projects have words of both, and how many is usual for two regions of that size.
     pub have: u32 = 0
     pub expect: u32 = 0
+    /// Some or all of those projects, one for each owner.
     pub near: Vec<u32> = []
 }
 

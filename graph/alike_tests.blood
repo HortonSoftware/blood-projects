@@ -1,0 +1,87 @@
+namespace graph
+
+priv fn pairs_in(projects: [Project]) -> Vec<(str, str)> {
+    let lex = read_terms(projects)
+    let by = said_by(lex, projects)
+    weigh(mut lex, by)
+    [(projects[p.a].name.clone(), projects[p.b].name.clone()) for p in find_alike(lex, projects, by).pairs]
+}
+
+/// Enough others for words to be rare or common among.
+priv fn a_crowd() -> Vec<Project> {
+    let words = [
+        "calendar", "weather", "recipe", "invoice", "poetry", "sudoku", "bird", "garden", "kitchen", "school", "harbour", "museum",
+        "bakery", "station", "bicycle", "piano", "chess", "stamp", "coffee", "tax", "marathon", "guitar", "telescope",
+    ]
+    [a_project("someone$k/crowd$k", "${words[k % 23]} ${words[(k * 5 + 1) % 23]} ${words[(k * 7 + k / 23 + 3) % 23]} ${words[(k * 11 + k / 9) % 23]}", []) for k in 0u64..80]
+}
+
+priv fn has(pairs: [(str, str)], a: str, b: str) -> bool {
+    for p in pairs {
+        if (p.0 == a && p.1 == b) || (p.0 == b && p.1 == a) { return true }
+    }
+    false
+}
+
+test "two with a rare subject in common are linked, two with only plain words are not" {
+    let all = a_crowd()
+    all.push(a_project("a/one", "A BitTorrent client for magnet links", ["bittorrent"]))
+    all.push(a_project("b/two", "BitTorrent tracker that reads magnet links", ["bittorrent"]))
+    all.push(a_project("c/three", "A fast and simple tool written in Blood", []))
+    all.push(a_project("d/four", "Simple and fast, a small tool for Blood", []))
+    let pairs = pairs_in(all)
+    assert has(pairs, "a/one", "b/two")
+    assert !has(pairs, "c/three", "d/four")
+}
+
+test "nobody has more than a handful of links, and no pair is there twice" {
+    let all = a_crowd()
+    for k in 0u64..40 { all.push(a_project("t$k/tetris$k", "Tetris, the falling blocks game", ["tetris"])) }
+    let pairs = pairs_in(all)
+    let seen: Set<str> = Set.new()
+    let count: Map<str, u64> = Map.new()
+    for p in pairs {
+        assert p.0 != p.1
+        assert seen.insert("${p.0} ${p.1}")
+        count.insert(p.0.clone(), (count.lookup(p.0) ?? 0) + 1)
+        count.insert(p.1.clone(), (count.lookup(p.1) ?? 0) + 1)
+    }
+    for n in count.values_view() { assert n <= CROWDED }
+}
+
+test "a fork is linked to nobody by its words" {
+    let all = a_crowd()
+    all.push(a_project("a/one", "A BitTorrent client", ["bittorrent"]))
+    let fork = a_project("b/one", "A BitTorrent client", ["bittorrent"])
+    fork.follows = true
+    fork.parent = "a/one"
+    all.push(fork)
+    assert !has(pairs_in(all), "a/one", "b/one")
+}
+
+test "words are read without addresses, sizes and endings" {
+    let words = words_of("See https://example.com/tetris for 12kb of games")
+    assert !words.contains("tetris") && !words.contains("https") && !words.contains("12kb")
+    let known: Map<str, u64> = Map.new()
+    known.insert("game", 5)
+    assert singular("games", known) == "game"
+    assert singular("redis", known) == "redis"
+}
+
+test "a name is taken apart where people join words" {
+    assert spaced("BloodTetrisGame").lower() == "blood tetris game"
+}
+
+test "a link isn't told when its only reason says nothing" {
+    let all = a_crowd()
+    for k in 0u64..3 { all.push(a_project("w$k/fi$k", "Something about Wi-Fi", ["wi-fi"])) }
+    let lex = read_terms(all)
+    let by = said_by(lex, all)
+    weigh(mut lex, by)
+    let id = NONE
+    for t in 0..lex.terms.len() { if lex.terms[t].text == "wi-fi" { id = t } }
+    assert id != NONE
+    let pair = Pair { a: 80, b: 81, strength: 0.5 }
+    assert !reasons(lex, 80, 81).is_empty()
+    assert worth_telling(lex, [pair]).is_empty()
+}
