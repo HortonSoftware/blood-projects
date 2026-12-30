@@ -3,7 +3,7 @@ namespace graph
 
 /// How many openings the map tells of, and how many of them one region may be in.
 priv const MOST_GAPS: u64 = 8
-priv const GAPS_EACH: u64 = 2
+priv const GAPS_EACH: u64 = 1
 /// Where fewer than this would be usual, having none is no news.
 priv const WORTH: f64 = 2.5
 /// More than this share of what is usual is no opening.

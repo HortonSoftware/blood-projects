@@ -53,6 +53,7 @@ pub struct Lexicon {
 
 /// Words that say nothing about what a project is for.
 priv const STOP: str = """
+clean-room clean room smarter designed short english wire-protocol wire lossless smart pointer
 python-library partial grimoire endorsed affiliated strike poraui bla ti hidden fused
 scratch from-scratch cdylib import imports zero-import vector-pass exercise
 x86-64 pretty gpl gplv2 gplv3 gpl-3 agpl agplv3 lgpl mit-license apache-2 mpl operating tale tales recording streaming
@@ -157,6 +158,30 @@ priv fn is_measure(w: str) -> bool {
     if at == from { return false }
     let unit = w[at..].clone().replace("+", "")
     unit.is_empty() || from == 1 || " x k m ms kb mb gb fps hz khz th st nd rd px bit s ns us b loc min ".contains(" $unit ")
+}
+
+/// A text without what it says it doesn't have: "zero FFI", "no database or account", "GC-free" and "caps: []" are about none of those.
+priv fn without_denials(text: str) -> str {
+    let out: Vec<str> = []
+    let all = text.split(" ")
+    let at: u64 = 0
+    while at < all.len() {
+        let plain = std.text.ascii_lower_str(all[at])
+        // "(no" and "zero-FFI," are the same without their marks.
+        let from: u64 = 0
+        while from < plain.len() && !std.text.is_ascii_alnum(plain.byte(from)) { from += 1 }
+        let word = plain[from..].clone()
+        at += 1
+        if word == "no" || word == "zero" || word == "without" || word == "caps:" {
+            out.push(",")
+            at += 1
+            while at + 1 < all.len() && (all[at] == "or" || all[at] == "nor") { at += 2 }
+            continue
+        }
+        let denies = word.starts_with("no-") || word.starts_with("zero-") || word.starts_with("caps:") || word.starts_with("caps=")
+        out.push(if denies || word.contains("-free") { "," } else { all[at - 1].clone() })
+    }
+    std.text.join(out, " ")
 }
 
 /// The words of `text` in small letters. `""` stands where a phrase can't go on: at a comma, a number or an address.
@@ -265,7 +290,7 @@ priv fn read_terms(projects: [Project]) -> Lexicon {
     for p in projects {
         let topics: Vec<Vec<str>> = []
         for t in p.topics { topics.push([w.clone() for w in std.text.ascii_lower_str(t).split("-") if !w.is_empty()]) }
-        texts.push(Text { name: words_of(spaced(short_name(p.name))), about: words_of(p.description), topics })
+        texts.push(Text { name: words_of(spaced(short_name(p.name))), about: words_of(without_denials(p.description)), topics })
     }
     // Followers say what others said before them, so only the rest have a vote.
     let order: Vec<u64> = [i for i in 0..projects.len() if !projects[i].follows]
@@ -376,6 +401,10 @@ priv fn term_id(raw: str, tables: Tables, mut ids: Map<str, u64>, mut terms: Vec
 
 priv fn hits_of(p: Project, text: Text, phrases: Set<str>, tables: Tables, mut ids: Map<str, u64>, mut terms: Vec<Term>) -> Vec<Hit> {
     let g = Gathered {}
+    // Two that are both called "bloodfetch" may have nothing else in common.
+    let own = std.text.ascii_lower_str(short_name(p.name))
+    let about = [if own.starts_with("blood") && w == own { "" } else { w.clone() } for w in text.about]
+    let name = [if own.starts_with("blood") && w == own { "" } else { w.clone() } for w in text.name]
     for t in text.topics {
         let whole = std.text.join(t, "-")
         if term_id(whole, tables, mut ids, mut terms) is .Some(id) { g.add(id, 1.6, false, false) }
@@ -385,8 +414,8 @@ priv fn hits_of(p: Project, text: Text, phrases: Set<str>, tables: Tables, mut i
             }
         }
     }
-    say_all(text.about, phrases, tables, false, mut g, mut ids, mut terms)
-    say_all(text.name, phrases, tables, true, mut g, mut ids, mut terms)
+    say_all(about, phrases, tables, false, mut g, mut ids, mut terms)
+    say_all(name, phrases, tables, true, mut g, mut ids, mut terms)
     for u in p.packages {
         // "@" keeps the package `regex` apart from the word.
         let key = "@$u"

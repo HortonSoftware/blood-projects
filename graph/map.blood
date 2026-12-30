@@ -233,7 +233,7 @@ priv fn regions_of(lex: Lexicon, projects: [Project], land: Land, board: Board) 
         for c in 0..small { if land.big[c] == b && inside[b] == 1 { alone = c } }
         if mark.slug.is_empty() {
             // One that is a single small region goes by what that one is about.
-            let name = if alone == NONE { name_from(big_topics[b], wide, used, LONGEST_BIG) } else { name_from(topics[alone], plain, used, LONGEST_BIG) }
+            let name = if alone == NONE { name_from(big_topics[b], wide, used, LONGEST_BIG, NAMES_BIG) } else { name_from(topics[alone], plain, used, LONGEST_BIG, NAMES_SMALL) }
             mark = new_mark(name, words, mut used, mut taken)
         }
         let c = middle(board, own_big, b)
@@ -257,7 +257,7 @@ priv fn regions_of(lex: Lexicon, projects: [Project], land: Land, board: Board) 
         }
         let words = words_for(lex, claims[c], tongue)
         let mark = land.marks[c].clone()
-        if mark.slug.is_empty() { mark = new_mark(name_from(topics[c], plain, used, LONGEST), words, mut used, mut taken) }
+        if mark.slug.is_empty() { mark = new_mark(name_from(topics[c], plain, used, LONGEST, NAMES_SMALL), words, mut used, mut taken) }
         let m = middle(board, own, c)
         at[c] = regions.len()
         subject.push(main_topic(topics[c], plain))

@@ -23,6 +23,10 @@ priv const LEAST: u64 = 12
 priv const FEWEST_VOTES: f64 = 10.0
 /// How many big regions the map aims for.
 priv const MOST_BIG: u64 = 26
+/// A big region with fewer projects than this joins the one it is closest to: there it is a smaller one. One that is about a single thing
+/// may be as small as `LEAST_ALONE`.
+priv const LEAST_BIG: u64 = 50
+priv const LEAST_ALONE: u64 = 26
 priv const GRAINS: [f64; 8] = [4.0, 5.0, 6.0, 7.0, 8.0, 10.0, 12.0, 15.0]
 /// The least size of the groups that the regions are made of.
 priv const SEEDLING: u64 = 5
@@ -53,13 +57,59 @@ priv fn new_land(lex: Lexicon, projects: [Project], net: Net, whole: Net) -> Lan
             of = next.clone()
         }
     }
+    let notes = Notes.new()
+    move_members(lex, projects, notes, mut of)
     let count = renumber(mut of)
     let size = sizes(of, count)
     let placed: u64 = 0
     for s in size { placed += s }
-    let big = gather(kinship_of_big(net, lex, projects, of, count), size, Enough { most: MOST_BIG, limit: placed / 8 })
+    let kin = kinship_of_big(net, lex, projects, of, count)
+    let big = gather(kin, size, Enough { most: MOST_BIG, limit: placed / 8 })
+    let first = renumber(mut big)
+    // What is too small by then stands beside the others as if it were as large as they are.
+    let sums: Vec<Vec<f64>> = [Vec.filled<f64>(first, 0.0) for b in 0..first]
+    let big_size = Vec.filled<u64>(first, 0)
+    for a in 0..count {
+        big_size[big[a]] += size[a]
+        for b in 0..count { if big[a] != big[b] { sums[big[a]][big[b]] += kin[a][b] * (size[a] * size[b]).to_f64() } }
+    }
+    let parts = sizes(big, first)
+    for b in 0..first { if parts[b] == 1 && big_size[b] >= LEAST_ALONE { big_size[b] = std.num.max(big_size[b], LEAST_BIG) } }
+    let kin = [[sums[a][b] / std.f64.max((big_size[a] * big_size[b]).to_f64(), 1.0) for b in 0..first] for a in 0..first]
+    join_groups(mut big, gather(kin, big_size, Enough { least: LEAST_BIG, limit: placed / 6 }))
+    move_home(lex, notes, of, mut big)
     let big_count = renumber(mut big)
     Land { of, big, marks: [Mark {} for c in 0..count], big_marks: [Mark {} for b in 0..big_count] }
+}
+
+/// What the small regions are about, in one word each, or `""`.
+priv fn subject_names(topics: [Vec<Topic>], subjects: Subjects) -> Vec<str> { [if t.is_empty() { "" } else { subjects.names[t[0].id].clone() } for t in topics] }
+
+/// Puts the projects that a person has named into the region they said.
+priv fn move_members(lex: Lexicon, projects: [Project], notes: Notes, mut of: Vec<u64>) {
+    let count = renumber(mut of)
+    let subjects = subjects_of_all(lex)
+    let names = subject_names(topics_of(lex, subjects, of, count), subjects)
+    for i in 0..of.len() {
+        if notes.members.lookup(projects[i].name) is .Some(subject) {
+            for c in 0..count { if names[c] == subject { of[i] = c } }
+        }
+    }
+}
+
+/// Puts small regions into the big ones that a person has said.
+priv fn move_home(lex: Lexicon, notes: Notes, of: [u64], mut big: Vec<u64>) {
+    let count = big.len()
+    let subjects = subjects_of_all(lex)
+    let small = subject_names(topics_of(lex, subjects, of, count), subjects)
+    let wide = Subjects.new(lex, Tongue.new(), true)
+    let bigs = renumber(mut big)
+    let names = subject_names(topics_of(lex, wide, [if c == NONE { NONE } else { big[c] } for c in of], bigs), wide)
+    for c in 0..count {
+        if notes.homes.lookup(small[c]) is .Some(home) {
+            for b in 0..bigs { if names[b] == home { big[c] = b } }
+        }
+    }
 }
 
 priv fn find_regions(lex: Lexicon, projects: [Project], net: Net, whole: Net, grain: f64) -> Vec<u64> {

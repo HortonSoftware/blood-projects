@@ -66,6 +66,9 @@ testing=testing,differential testing,fuzzing,load testing,test runner,mutation t
 
 /// Fewer than this share of a region is no reason for its name.
 priv const TRUE_FOR: f64 = 0.34
+/// A small region is named after something that is true of so much of it, and a big one, whose subject is wider, of so much.
+priv const NAMES_SMALL: f64 = 0.6
+priv const NAMES_BIG: f64 = 0.5
 /// As many projects of one owner count in full; more of them share those votes.
 priv const LOUD: f64 = 3.0
 /// The longest name of a big region, and of a smaller one.
@@ -229,6 +232,8 @@ priv struct Topic {
     id: u64
     /// The share of the region that names it, with every owner heard but none louder than the others.
     share: f64
+    /// The least of that and the share of its projects.
+    true_for: f64
     score: f64
 }
 
@@ -272,7 +277,7 @@ priv fn topics_of(lex: Lexicon, subjects: Subjects, of: [u64], count: u64) -> Ve
             if share < TRUE_FOR || (heads[c].lookup(id) ?? 0.0) < TRUE_FOR * size[c] { continue }
             let lift = share * std.f64.max(all, 1.0) / std.f64.max(everywhere[id], 1.0)
             if lift <= 1.5 { continue }
-            mine.push(Topic { id, share, score: share * std.f64.ln(lift) })
+            mine.push(Topic { id, share, true_for: std.f64.min(share, (heads[c].lookup(id) ?? 0.0) / std.f64.max(size[c], 1.0)), score: share * std.f64.ln(lift) })
         }
         mine.sort_by { a, b =>
             if subjects.is_broad[a.id] != subjects.is_broad[b.id] { return if subjects.is_broad[a.id] == subjects.broad_first { .Less } else { .Greater } }
@@ -283,9 +288,10 @@ priv fn topics_of(lex: Lexicon, subjects: Subjects, of: [u64], count: u64) -> Ve
     out
 }
 
-/// The best name that is short enough and that nobody has yet, or `""`.
-priv fn name_from(topics: [Topic], subjects: Subjects, used: Set<str>, longest: u64) -> str {
+/// The best name that is short enough, true of enough of the region, and that nobody has yet, or `""`.
+priv fn name_from(topics: [Topic], subjects: Subjects, used: Set<str>, longest: u64, least: f64) -> str {
     for t in topics {
+        if t.true_for < least { continue }
         let name = subjects.names[t.id].clone()
         if name.len() <= longest && !used.contains(name) { return name }
     }

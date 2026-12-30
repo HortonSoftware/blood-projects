@@ -1,63 +1,101 @@
 /// What a person has said about the map, by hand. It is the only file to change for that.
 namespace graph
 
-/// `slug = name` for a region that goes by a wrong name or by none. Nothing after the `=` takes the name away. The slug is the one in
+/// `slug = name` for a region that goes by a wrong name or by none. A name is a promise: where one subject is true of less than about
+/// two thirds of a region it names two, or a wider one, or there is none. Nothing after the `=` takes the name away. The slug is the one in
 /// `docs/map.json`. A line whose region is no longer there does nothing.
 priv const NAMES: str = """
 cli = other command line tools
 agent = other agent tools
 game = other games
+game-2 = more games
 terminal = other terminal tools
 sdk = apis and http
-container = containers and vms
 minecraft-2 = more minecraft mods
 marrow = marrow mods
 llm = language model tools
-payment = payments and finance
-security-2 = secrets and sign-in
-component = ui component kits
+component = ui components
+ui-components = ui component kits
 live-wallpaper = wallpapers
 bluetooth = small devices
-window-11 = windows 11
-luau = scripting languages
-abi = c and rust interop
-ffi = language bindings
-query = query tools
 evm = ethereum
-object-storage = databases from scratch
-uefi = boot and bare metal
 gateway = llm gateways
-mqtt = message brokers
-smtp = sending mail
-3d-and-graphics = gpu graphics
+computer-use = computer and phone use
+agent-memory = memory and knowledge
+chess = chess and dates
+3d-and-graphics = liquids and fluids
+parser = parsers
+ffi = bindings and build tools
+static-analysis = code and binary checks
+language-server = language servers
+scripting-language = scripting and bytecode
+launcher = launchers
+disk-cleanup = cleaners and upkeep
+http-framework = web frameworks
+openapi = typed apis
+crawler = crawlers and html
+http-client = http tools
+static-site-generator = static sites and feeds
+json-schema = json schemas
+parquet = data frames and series
+mongodb = redis and mongodb
+sqlite-database = actors and sqlite
+svg = icons and design tools
+font = fonts and images
+osdev = bare metal and boards
+kubernetes = kubernetes and docker
+spreadsheet = office files
+note = notes and calendars
+smtp = mail and encryption
+appkit = native ui toolkits
+math = maths and physics
+terminal-multiplexer = terminal multiplexers
+proxy = proxies and tunnels
+file-transfer = file sharing
+ssh = ssh and networks
+tensor = tensors and numbers
+pull-request = pull requests
+solana = finance and crypto
+authorization = access and policies
+security-2 = protocols and sign-in
+"""
+
+/// `subject = big region`: a small region about the first belongs in the big one about the second, whatever its words say. The names are those
+/// that the map finds by itself. These and `MEMBERS` count when a map is made from nothing.
+priv const HOMES: str = """
+learning = code tools
+json = code tools
+emulators = games
+disk cleanup = desktop apps
+"""
+
+/// `owner/name = subject`: a project whose words lead to the wrong small region.
+priv const MEMBERS: str = """
+cyriltovena/leech = disk space
 """
 
 /// Openings somebody has read against the descriptions, as `slug / slug`. Only these are shown, and only while the numbers still say so.
 priv const OPENINGS: str = """
 ai-agents / charts
-mcp-servers / system-monitors
-mcp-servers / clipboards
-search / android
-search / audio
-markdown / android
-3d-graphics / diffs
 video / markdown
+speech-to-text / ui-components
 """
 
 pub struct Notes {
     names: Map<str, str>
+    homes: Map<str, str>
+    members: Map<str, str>
     /// Both ways round.
     openings: Set<str>
 }
 
-pub fn Notes.new() -> Notes { Notes.read(NAMES, OPENINGS) }
+pub fn Notes.new() -> Notes { Notes.read(NAMES, HOMES, MEMBERS, OPENINGS) }
 
-pub fn Notes.read(names: str, openings: str) -> Notes {
-    let notes = Notes { names: Map.new(), openings: Set.new() }
-    for line in names.split("\n") {
-        let sides = line.split("=")
-        if sides.len() == 2 { notes.names.insert(sides[0].trim().clone(), sides[1].trim().clone()) }
-    }
+pub fn Notes.read(names: str, homes: str, members: str, openings: str) -> Notes {
+    let notes = Notes { names: Map.new(), homes: Map.new(), members: Map.new(), openings: Set.new() }
+    read_pairs(names, mut notes.names)
+    read_pairs(homes, mut notes.homes)
+    read_pairs(members, mut notes.members)
     for line in openings.split("\n") {
         let sides = line.split("/")
         if sides.len() != 2 { continue }
@@ -66,4 +104,11 @@ pub fn Notes.read(names: str, openings: str) -> Notes {
         let _ = notes.openings.insert("$b/$a")
     }
     notes
+}
+
+priv fn read_pairs(lines: str, mut into: Map<str, str>) {
+    for line in lines.split("\n") {
+        let sides = line.split("=")
+        if sides.len() == 2 { into.insert(sides[0].trim().clone(), sides[1].trim().clone()) }
+    }
 }

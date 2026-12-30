@@ -74,11 +74,11 @@ priv fn openings_in(more: [Project], notes: Notes) -> Vec<Gap> {
 }
 
 test "an opening is there only when somebody has read it and nobody does both" {
-    let read = Notes.read("", "speech / chess")
+    let read = Notes.read("", "", "", "speech / chess")
     let gaps = openings_in([], read)
     assert [(o.a, o.b, o.have) for o in gaps] == [(0, 1, 0)]
     assert gaps[0].near.is_empty() && gaps[0].expect > 0
-    assert openings_in([], Notes.read("", "")).is_empty()
+    assert openings_in([], Notes.read("", "", "", "")).is_empty()
     // Many of one owner count as one.
     let mine: Vec<Project> = [a_project("one/own$k", "", ["chess", "speech"]) for k in 0u64..5]
     for o in openings_in(mine, read) { assert o.have == 1 && o.near.len() == 1 }
@@ -87,12 +87,19 @@ test "an opening is there only when somebody has read it and nobody does both" {
 }
 
 test "the notes are read, and no name in them is too long or there twice" {
-    let few = Notes.read("a = one thing\nb =\nnonsense", "a / b")
+    let few = Notes.read("a = one thing\nb =\nnonsense", "chess = games", "one/two = chess", "a / b")
     assert (few.names.lookup("a") ?? "none") == "one thing" && (few.names.lookup("b") ?? "none").is_empty()
+    assert (few.homes.lookup("chess") ?? "none") == "games" && (few.members.lookup("one/two") ?? "none") == "chess"
     assert few.openings.contains("a/b") && few.openings.contains("b/a")
     let names: Set<str> = Set.new()
     for n in Notes.new().names.values_view() {
         assert n.len() <= LONGEST
         assert n.is_empty() || names.insert(n.clone())
     }
+}
+
+test "what a project says it does without is not what it is about" {
+    let said = words_of(without_denials("Pure crypto (caps: [], zero FFI, no database or account), GC-free, zero-config HTTP server"))
+    for w in ["ffi", "database", "account", "gc", "config"] { assert !said.contains(w) }
+    for w in ["crypto", "http", "server"] { assert said.contains(w) }
 }
