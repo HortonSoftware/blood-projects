@@ -130,7 +130,8 @@ priv fn list(s: State, mut v: web.View<Msg>) {
         }
     }
     if s.sheet == .Away { said(s, mut v) }
-    v.ul(id: "list") { v =>
+    // The key keeps this the same list when the status goes to the sheet and comes back. Without it the rows come back empty.
+    v.ul(key: "list", id: "list") { v =>
         if s.phase != .Ready { return }
         if s.found.shown.is_empty() { v.li(class: "none") { v => v.text(NOTHING) } }
         for at in 0..s.drawn {
@@ -146,5 +147,5 @@ priv fn list(s: State, mut v: web.View<Msg>) {
 }
 /// What a screen reader says after a change. While the sheet is open it stands in there, for the rest of the page is out of reach.
 priv fn said(s: State, mut v: web.View<Msg>) {
-    v.p(id: "status", role: "status", class: "hidden") { v => v.text(if s.phase == .Failed { FAILED } else { s.said.clone() }) }
+    v.p(key: "status", id: "status", role: "status", class: "hidden") { v => v.text(if s.phase == .Failed { FAILED } else { s.said.clone() }) }
 }

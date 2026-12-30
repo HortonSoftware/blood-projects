@@ -1,5 +1,11 @@
 # Third-party notices
 
+## Blood Watch
+
+Line counts, the share of Blood in each project and part of the list in `docs/projects.json` come from
+[Blood Watch](https://github.com/anomalyco/blood-watch), and so do the font files. MIT License, Copyright (c) 2026 Anomaly: the text is the
+same as under blood-web below.
+
 ## blood-web
 
 The page is built with [blood-web](https://github.com/anomalyco/blood-web) at commit 3f68a548e224f9cdfcc4398dd1dc1cbd0d3f14cd. It is compiled into
@@ -32,6 +38,8 @@ SOFTWARE.
 ## Blood
 
 Parts of Blood's standard library and of its package `motion` are compiled into `docs/page.wasm`. The collector uses its package `regex`.
+Blood's library has parts from others, such as the Unicode tables and FDLIBM. Their notices, word for word as Blood ships them, are in
+`docs/licences-of-blood.txt`.
 
 ```
 MIT License

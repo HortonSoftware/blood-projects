@@ -63,7 +63,7 @@ pub fn read_address(d: Data, query: str) -> Pick {
         let value = if cut < part.len() { web.percent_decode(part[cut + 1..], true) } else { "" }
         if seen.contains(key) { continue }
         match key {
-            "q" => { p.q = value.trim() }
+            "q" => { p.q = plain_spaces(value).trim() }
             "stars" => { for i in 0..STARS.len() { if STARS[i].0 == value { p.stars = i.to_u8() } } }
             "active" => { for i in 0..ACTIVE.len() { if ACTIVE[i].0 == value { p.active = i.to_u8() } } }
             "sort" => { for i in 0..SORTS.len() { if SORTS[i].0 == value { p.sort = i.to_u8() } } }

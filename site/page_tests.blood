@@ -133,3 +133,12 @@ test "words for numbers and times" {
     ] { assert ago(minutes(at), now) == want }
     assert day_of(days_of(2024, 2, 29)) == (2024, 2, 29)
 }
+
+test "a wide space and one that does not break part words like any other" {
+    assert plain_spaces("web\u{3000}app\u{a0}x") == "web app x"
+    assert plain_spaces("\u{feff}caf\u{e9}").trim() == "caf\u{e9}"
+}
+
+test "names the type that fits best first" {
+    assert html(opened("")).contains("Games and graphics, AI and agents")
+}

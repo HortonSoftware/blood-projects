@@ -23,12 +23,12 @@ pub struct Found {
 }
 
 pub fn find(d: Data, p: Pick, order: [u32]) -> Found {
-    let words = std.text.split_whitespace(std.text.lower(p.q))
+    let words = std.text.split_whitespace(std.text.lower(plain_spaces(p.q)))
     let kinds: u16 = 0
     for k in p.kinds { kinds |= (1u32 << k.to_u32()).to_u16() }
     let stars = STARS[p.stars.to_u64()].2
     // Counted back from when the list was made, so that this keeps working as the list ages.
-    let since = d.taken - ACTIVE[p.active.to_u64()].2 * 1440
+    let since = d.taken_by - ACTIVE[p.active.to_u64()].2 * 1440
     let only = bits(ONLY, p.only)
     let also = bits(ALSO, p.also)
     let out = Found { kinds: Vec.filled(d.kinds.len() + 1, 0), packages: Vec.filled(d.packages.len(), 0) }
@@ -55,6 +55,16 @@ pub fn find(d: Data, p: Pick, order: [u32]) -> Found {
         out.shown.push(i)
         for u in d.uses(x) { out.packages[u.to_u64()] += 1 }
         for o in 0..ONLY.len() { if x.traits & ONLY[o].2 != 0 { out.only[o] += 1 } }
+    }
+    out
+}
+/// The same text with plain spaces for the other ones: a Japanese keyboard types a wide one, and pasted text has some that do not break.
+pub fn plain_spaces(text: str) -> str {
+    let out = ""
+    for c in text.chars() {
+        let at: u32 = c
+        let wide = at == 0xa0 || at == 0x1680 || (at >= 0x2000 && at <= 0x200a) || at == 0x2028 || at == 0x2029 || at == 0x202f || at == 0x205f || at == 0x3000 || at == 0xfeff
+        if wide { out.push(" ") } else { std.text.push_char(mut out, c) }
     }
     out
 }

@@ -75,7 +75,9 @@ priv fn share(w: u8, mut v: web.View<Msg>) {
 
 priv fn facts(d: Data, p: Project, mut v: web.View<Msg>) {
     let all: Vec<str> = []
-    let kinds = [d.kinds[k].1.clone() for k in 0..d.kinds.len() if p.kinds >> k.to_u16() & 1 == 1]
+    let kinds: Vec<str> = []
+    if p.kinds & d.other() == 0 { kinds.push(d.kinds[p.main_kind.to_u64()].1.clone()) }
+    for k in 0..d.kinds.len() { if p.kinds >> k.to_u16() & 1 == 1 && k != p.main_kind.to_u64() { kinds.push(d.kinds[k].1.clone()) } }
     if !kinds.is_empty() { all.push(std.text.join(kinds, ", ")) }
     if (p.lines ?? 0) > 0 { all.push("${short((p.lines ?? 0).to_u64())} lines of Blood") }
     if p.licence is .Some(l) {

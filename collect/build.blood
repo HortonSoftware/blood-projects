@@ -372,7 +372,8 @@ pub fn write_site(files: Files, how: BuildOptions) needs { std.sys.Fs, std.sys.S
     // Never swap a good list for one with holes in it.
     let lost = raw.failed.len() + raw.missed.len() + raw.unlisted.len()
     say("could not read: ${raw.failed.len()} repos, ${raw.unlisted.len()} folder lists, ${raw.missed.len()} manifests")
-    let before = count_projects(files.site)?
+    // Two small tries need not be about the same repos.
+    let before = if how.only { 0u64 } else { count_projects(files.site)? }
     if is_worse(lost, raw.repos.len(), rows.len(), before) && !how.force {
         fail Stop { why: "Not written: $lost reads failed, and this run has ${rows.len()} projects against $before before. Run it again, or pass --force." }
     }

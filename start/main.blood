@@ -70,7 +70,6 @@ priv fn page() -> str needs { std.sys.Fs } fails { std.sys.IoError } {
         preload_fonts: ["fonts/openmono-kinky-400.woff2", "fonts/openmono-cond-500.woff2", "fonts/anton.woff2"]
         more: [
             web.Head.Tag { kind: "meta", attrs: [("http-equiv", "Content-Security-Policy"), ("content", POLICY)] }
-            web.Head.Tag { kind: "link", attrs: [("rel", "preload"), ("href", "projects.json"), ("as", "fetch"), ("crossorigin", "anonymous")] }
             web.Head.Tag.meta("og:title", TITLE)
             web.Head.Tag.meta("og:description", "Browse and filter the public GitHub projects that use the Blood programming language.")
             web.Head.Tag.meta("og:type", "website")

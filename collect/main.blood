@@ -56,6 +56,7 @@ priv fn run(command: Command) needs { std.sys.Fs, std.sys.Stdio, std.sys.Process
         }
         .Fetch(o) => {
             let only = names_in(o.only ?? "")?
+            if o.only.is_some() && only.is_empty() { fail Stop { why: "--only needs at least one owner/name" } }
             check_login()?
             fetch(FetchPlan { folder: if only.is_empty() { ".cache" } else { ".cache/only" }, fresh: o.fresh, only })?
         }

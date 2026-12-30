@@ -32,6 +32,8 @@ pub struct Project {
     pub licence: Option<u16> = .None
     /// One bit for each type; `Data.other()` when GitHub says too little.
     pub kinds: u16 = 0
+    /// The type that fits best, which is named first.
+    pub main_kind: u8 = 0
     /// Per cent of the code that is Blood, and lines of it.
     pub share: Option<u8> = .None
     pub lines: Option<u32> = .None
@@ -56,6 +58,8 @@ pub struct Data {
     pub projects: Vec<Project> = []
     /// When the list was made, in minutes since 1970.
     pub taken: i64 = 0
+    /// The same, but the next minute when it was made within one: pushes are only known to the minute they began in.
+    pub taken_by: i64 = 0
     /// The ids of the types and what they are called. "other" is not among them.
     pub kinds: Vec<(str, str)> = []
     /// Most used first.
@@ -98,7 +102,9 @@ pub fn read(json: [u8]) -> Data fails { std.json.Bad } {
     let top = std.json.Cursor.new(json)
     let text = std.bytes.Bytes.with_capacity(json.len())
     let d = Data {}
-    d.taken = minutes(top.field("capturedAt")?.as_str()?)
+    let made = top.field("capturedAt")?.as_str()?
+    d.taken = minutes(made)
+    d.taken_by = if made.len() >= 19 && number_in(made, 17, 2) > 0 { d.taken + 1 } else { d.taken }
     let kinds = top.field("kinds")?
     while kinds.next_elem()? is .Some(k) { if d.kinds.len() < 15 { d.kinds.push((k.index(0)?.as_str()?, k.index(1)?.as_str()?)) } }
     let packages = Names { at: Map.new(), all: [] }
@@ -152,7 +158,11 @@ priv fn Data.take(
         'k' => {
             while v.next_elem()? is .Some(k) {
                 let id = k.as_str()?
-                for i in 0..d.kinds.len() { if d.kinds[i].0 == id { p.kinds |= (1u32 << i.to_u32()).to_u16() } }
+                for i in 0..d.kinds.len() {
+                    if d.kinds[i].0 != id { continue }
+                    if p.kinds == 0 { p.main_kind = i.to_u8() }
+                    p.kinds |= (1u32 << i.to_u32()).to_u16()
+                }
             }
         }
         'u' => {
