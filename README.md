@@ -24,11 +24,12 @@ packages by the word lists in `collect/kinds.blood`, so it is sometimes wrong.
 
 ## How it is made
 
-All of it is written in Blood 0.0.28, in four parts:
+All of it is written in Blood 0.0.28, in five parts:
 
 - `collect/` reads GitHub and writes the list, `docs/projects.json`
 - `site/` is the page: it filters, sorts, counts and draws. Its look, fonts and icons are in `site/files/`
 - `rack/` draws the test tubes
+- `masthead/` draws the header, `docs/masthead.png` and `docs/masthead-phone.png`; its letters are Anton's
 - `start/` builds the page into `docs/`, which GitHub Pages serves from `main`
 
 The page runs as WebAssembly on [blood-web](https://github.com/anomalyco/blood-web). The JavaScript in `site/files/js/` and
@@ -44,7 +45,7 @@ blood run start.main             # writes everything in docs/ except projects.js
 python3 -m http.server -d docs   # any web server will do; then open http://localhost:8000
 ```
 
-Edit `site/` and `rack/`, not `docs/`. After a change there, build and commit `docs/` too. New data needs no build.
+Edit `site/`, `rack/` and `masthead/`, not `docs/`. `blood run start.masthead.main` draws only the header. After a change there, build and commit `docs/` too. New data needs no build.
 
 Before a commit:
 

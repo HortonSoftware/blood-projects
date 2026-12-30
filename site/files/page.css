@@ -51,7 +51,9 @@ input[type=search]::-webkit-search-cancel-button { display: none }
 
 /* ---- head ---- */
 .top { padding-top: clamp(26px, 3.4vw, 46px) }
-h1 { font: 400 clamp(40px, 6.1vw, 76px)/1.04 var(--word); text-transform: uppercase; color: var(--ink); text-wrap: balance; filter: url(#ink-type) }
+h1 { font-size: 0 }
+.masthead { display: block; width: 100%; height: auto }
+@media (max-width: 540px) { .masthead { max-width: 360px } }
 #tally { margin-top: .8em; min-height: 1.6em; color: var(--quiet); text-wrap: pretty }
 #tally a, footer a { color: var(--hot) }
 #tally a:hover, footer a:hover { color: #fff }

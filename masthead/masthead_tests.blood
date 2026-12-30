@@ -1,0 +1,48 @@
+namespace masthead
+
+/// How solid the pixel is that lies in the middle of a dot.
+priv fn solid(p: Picture, x: u64, y: u64) -> u8 { p.pixels[((y * ZOOM + 1) * p.wide + x * ZOOM + 1) * 4 + 3] }
+
+priv fn known(c: [u8; 3]) -> bool {
+    for i in INKS { if i == c { return true } }
+    false
+}
+
+test "both pictures are as large as the page says, in few colours" {
+    for (p, w, h) in [(wide(), 1200u64, 380u64), (phone(), 360, 428)] {
+        assert p.wide == w * 2 && p.high == h * 2
+        assert p.pixels.len() == p.wide * p.high * 4
+        for i in 0..p.wide * p.high {
+            let c: [u8; 3] = [p.pixels[i * 4], p.pixels[i * 4 + 1], p.pixels[i * 4 + 2]]
+            assert p.pixels[i * 4 + 3] == 0 || known(c)
+        }
+    }
+}
+
+test "the letters are knocked out clean, with ink around every one" {
+    for (plate, p) in [(wide_plate(), wide()), (phone_plate(), phone())] {
+        for l in plate.lines {
+            let letters = l.set()
+            for y in l.top.to_u64()..l.foot.to_u64() {
+                for x in l.left.to_u64()..l.right.to_u64() {
+                    let deep = inside(letters, x.to_f32() + 0.5, y.to_f32() + 0.5)
+                    if deep > 0.5 { assert solid(p, x, y) == 0 }
+                }
+            }
+            // Between two letters there is a wall of ink from top to foot, wherever it is wide enough to hold any.
+            for i in 1..letters.len() {
+                let mid = ((letters[i - 1].right + letters[i].left) * 0.5).to_u64()
+                let inked: u64 = 0
+                for y in l.top.to_u64()..l.foot.to_u64() { if solid(p, mid, y) == 255 { inked += 1 } }
+                assert inked * 10 >= (l.foot - l.top).to_u64() * 6
+            }
+        }
+    }
+}
+
+test "nothing is cut off at the foot and the drips hang below the slab" {
+    for (plate, p) in [(wide_plate(), wide()), (phone_plate(), phone())] {
+        for x in 0..plate.wide { assert solid(p, x, plate.high - 1) == 0 }
+        for d in plate.drips { assert solid(p, d.x.to_u64(), (plate.foot + d.long - d.thick).to_u64()) == 255 }
+    }
+}

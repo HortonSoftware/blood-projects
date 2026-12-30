@@ -21,6 +21,7 @@ priv fn say(what: str) -> u8 needs { std.sys.Stdio } {
 
 priv fn build(dev: bool) needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Stdio } fails { std.sys.IoError, std.sys.Nonzero } {
     copy("site/files", "docs")?
+    masthead.write("docs")?
     compile(dev)?
     std.sys.Fs.write("docs/index.html", std.bytes.of_str(page()?))?
     for f in ["index.html", "page.css", "page.wasm", "js/blood-boot.min.js", "js/blood-net.min.js", "js/blood-canvas2d.min.js"] {

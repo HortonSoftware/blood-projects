@@ -3,7 +3,7 @@ namespace site
 
 pub fn draw(s: State, mut v: web.View<Msg>) {
     v.header(class: "top") { v =>
-        v.h1 { v => v.text("Projects built with Blood") }
+        v.h1 { v => masthead(mut v) }
         v.p(id: "tally") { v =>
             v.text("An unofficial list of public GitHub projects that use the ")
             v.link("https://blood-lang.org/") { v => v.text("Blood language") }
@@ -44,6 +44,18 @@ pub fn draw(s: State, mut v: web.View<Msg>) {
             v.link("https://github.com/anomalyco/blood-watch") { v => v.text("Blood Watch") }
             v.text(". ")
             v.link("https://github.com/HortonSoftware/blood-projects") { v => v.text("Source on GitHub") }
+        }
+    }
+}
+
+/// The name as a print, one picture for a wide page and one for a phone. masthead/ draws both, in twice as many pixels as they are shown.
+priv fn masthead(mut v: web.View<Msg>) {
+    v.el("picture") { v =>
+        v.el("source") { v =>
+            for (k, x) in [("media", "(max-width: 540px)"), ("srcset", "masthead-phone.png"), ("width", "360"), ("height", "428")] { v.attr(k, x) }
+        }
+        v.el("img", class: "masthead") { v =>
+            for (k, x) in [("src", "masthead.png"), ("alt", "Built with Blood"), ("width", "1200"), ("height", "380"), ("fetchpriority", "high")] { v.attr(k, x) }
         }
     }
 }

@@ -1,0 +1,71 @@
+//! BUILT WITH BLOOD as one print: a slab of red ink with the words knocked out of it. Made in dots of 2 by 2 pixels of the page.
+namespace masthead
+
+/// A finished picture: four bytes for every pixel, red, green, blue and how solid it is, row by row from the top left.
+pub struct Picture { pub wide: u64, pub high: u64, pub pixels: Vec<u8> }
+
+/// How many pixels of the page a dot is wide, and how many of the file: the files are for screens with two of these to one of the page.
+pub const DOT: u64 = 2
+priv const ZOOM: u64 = DOT * 2
+
+/// From no light to the light itself.
+priv const INKS: [[u8; 3]; 6] = [[10, 10, 10], [58, 9, 20], [130, 18, 37], [220, 31, 59], [255, 64, 89], [255, 246, 242]]
+/// Where in the tones each of them stands.
+priv const STEPS: [f32; 6] = [0.0, 0.20, 0.42, 0.68, 0.88, 1.0]
+/// The screen: the order in which the dots of a tile of 4 by 4 take the lighter ink.
+priv const SCREEN: [u8; 16] = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5]
+
+/// The header for a page 1200 wide.
+pub fn wide() -> Picture { print(wide_plate()) }
+fn wide_plate() -> Plate {
+    Plate {
+        wide: 600, high: 190, left: 1.5, right: 598.5, top: 5.0, foot: 143.0
+        lines: [Line { words: "BUILT WITH BLOOD", left: 24.0, right: 576.0, top: 26.0, foot: 118.0 }]
+        drips: [
+            Drip { x: 69.0, long: 36.0, thick: 7.6 }, Drip { x: 93.0, long: 15.0, thick: 5.4 }, Drip { x: 238.0, long: 21.0, thick: 6.0 }
+            Drip { x: 402.0, long: 43.0, thick: 8.6 }, Drip { x: 430.0, long: 18.0, thick: 5.6 }, Drip { x: 545.0, long: 29.0, thick: 6.6 }
+        ]
+        knots: [Knot { x: 196.0, y: 60.0, size: 15.0 }, Knot { x: 508.0, y: 112.0, size: 12.0 }]
+        dry: [Dry { x: 588.0, y: 40.0, across: 60.0, down: 60.0, much: 0.9 }, Dry { x: 372.0, y: 14.0, across: 90.0, down: 11.0, much: 0.62 }
+            Dry { x: 4.0, y: 86.0, across: 22.0, down: 30.0, much: 0.75 }, Dry { x: 369.0, y: 84.0, across: 15.0, down: 34.0, much: 0.46 }]
+    }
+}
+/// The header for a phone, 360 wide, a word in each line.
+pub fn phone() -> Picture { print(phone_plate()) }
+fn phone_plate() -> Plate {
+    Plate {
+        wide: 180, high: 214, left: 1.5, right: 178.5, top: 5.0, foot: 180.0
+        lines: [
+            Line { words: "BUILT", left: 14.0, right: 166.0, top: 16.0, foot: 63.0 }
+            Line { words: "WITH", left: 14.0, right: 166.0, top: 70.0, foot: 115.0 }
+            Line { words: "BLOOD", left: 14.0, right: 166.0, top: 122.0, foot: 169.0 }
+        ]
+        drips: [Drip { x: 34.0, long: 27.0, thick: 6.4 }, Drip { x: 53.0, long: 13.0, thick: 4.6 }, Drip { x: 131.0, long: 20.0, thick: 5.4 }]
+        knots: [Knot { x: 120.0, y: 66.0, size: 11.0 }]
+        dry: [Dry { x: 174.0, y: 26.0, across: 26.0, down: 44.0, much: 0.85 }, Dry { x: 3.0, y: 128.0, across: 20.0, down: 20.0, much: 0.66 }]
+    }
+}
+
+/// Turns tones into inks, and dots into pixels.
+priv fn print(p: Plate) -> Picture {
+    let tones = tones(p)
+    let (wide, high) = (p.wide * ZOOM, p.high * ZOOM)
+    let pixels = Vec.with_capacity<u8>(wide * high * 4)
+    for y in 0..p.high {
+        for _ in 0..ZOOM {
+            for x in 0..p.wide {
+                let tone = tones[y * p.wide + x]
+                let dot: [u8; 4] = if tone < 0.0 { [0, 0, 0, 0] } else { inked(x, y, tone) }
+                for _ in 0..ZOOM { for b in dot { pixels.push(b) } }
+            }
+        }
+    }
+    Picture { wide, high, pixels }
+}
+priv fn inked(x: u64, y: u64, tone: f32) -> [u8; 4] {
+    let k: u64 = 0
+    while k < 4 && tone >= STEPS[k + 1] { k += 1 }
+    let over = (SCREEN[(y & 3) * 4 + (x & 3)].to_f32() + 0.5) / 16.0
+    let c = INKS[if (tone - STEPS[k]) / (STEPS[k + 1] - STEPS[k]) > over { k + 1 } else { k }]
+    [c[0], c[1], c[2], 255]
+}

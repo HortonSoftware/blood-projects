@@ -1,0 +1,168 @@
+//! The letters of BUILT WITH BLOOD as outlines, set in lines, and how far any place lies inside of them.
+namespace masthead
+
+/// The capitals of the name, out of `site/files/fonts/anton.woff2` (Anton, SIL Open Font License: `anton-OFL.txt` beside it): how far each
+/// moves the next one on, and its outline. M begins a ring, L is a line, Q a bend; y goes up, and a capital is 1760 high.
+fn outline(letter: u8) -> (f32, str) {
+    match letter {
+        'B' => (980.0, """
+            M78 0L78 1760L555 1760Q747 1760 834 1666Q922 1573 922 1358L922 1281Q922 1157 878 1080Q833 1003 742 979Q861 949 902 838
+            Q942 728 942 569Q942 398 910 270Q878 142 794 71Q710 0 555 0ZM422 1097L494 1097Q543 1097 557 1135Q571 1173 571 1226L571 1403
+            Q571 1488 496 1488L422 1488ZM457 310Q594 310 594 440L594 660Q594 735 572 778Q549 822 487 822L422 822L422 312Q444 310 457 310Z
+            """)
+        'U' => (970.0, """
+            M485 -16Q265 -16 161 108Q57 231 57 471L57 1760L399 1760L399 485Q399 441 404 400Q409 360 427 334Q445 308 485 308Q526 308 544 334
+            Q562 359 566 400Q571 441 571 485L571 1760L913 1760L913 471Q913 231 809 108Q705 -16 485 -16Z
+            """)
+        'I' => (464.0, "M62 0L62 1760L402 1760L402 0Z")
+        'L' => (814.0, "M78 0L78 1760L430 1760L430 300L792 300L792 0Z")
+        'T' => (810.0, "M229 0L229 1422L20 1422L20 1760L790 1760L790 1422L581 1422L581 0Z")
+        'W' => (1458.0, "M216 0L27 1760L371 1760L468 649L567 1760L895 1760L989 649L1083 1760L1431 1760L1239 0L817 0L729 847L645 0Z")
+        'H' => (1022.0, "M78 0L78 1760L428 1760L428 1131L594 1131L594 1760L944 1760L944 0L594 0L594 798L428 798L428 0Z")
+        'O' => (996.0, """
+            M498 -16Q287 -16 176 112Q64 239 64 480L64 1316Q64 1542 174 1659Q285 1776 498 1776Q711 1776 822 1659Q932 1542 932 1316L932 480
+            Q932 239 820 112Q709 -16 498 -16ZM501 308Q581 308 581 463L581 1322Q581 1452 503 1452Q415 1452 415 1319L415 461Q415 379 435 344
+            Q455 308 501 308Z
+            """)
+        'D' => (1010.0, """
+            M78 0L78 1760L562 1760Q752 1760 848 1654Q944 1549 944 1346L944 522Q944 272 856 136Q769 0 550 0ZM432 311L493 311Q590 311 590 405
+            L590 1313Q590 1401 566 1426Q543 1452 471 1452L432 1452Z
+            """)
+        _ => (SPACE, "")
+    }
+}
+priv const TALL: f32 = 1760.0
+/// Between two words, and what is added between two letters so that a wall of ink can stand there.
+priv const SPACE: f32 = 330.0
+priv const APART: f32 = 66.0
+
+/// One straight piece of an outline, in dots, y down.
+@derive(Copy)
+priv struct Side { x0: f32, y0: f32, x1: f32, y1: f32 }
+/// A letter where it stands: its sides, and the box around them.
+priv struct Letter { sides: Vec<Side>, left: f32, right: f32, top: f32, foot: f32 }
+
+/// A line of letters, from `left` to `right` and from `top` to `foot`, in dots.
+struct Line { words: str, left: f32, right: f32, top: f32, foot: f32 }
+
+/// The letters of a line, as wide and as high as it wants them: wood type was cut in every width.
+fn Line.set(l: Line) -> Vec<Letter> {
+    let n = l.words.len()
+    // The first letter's outline begins and the last one's ends where the line does.
+    let (first, all, end) = (99999.0f32, 0.0f32, 0.0f32)
+    for i in 0..n {
+        let (wide, way) = outline(l.words.byte(i))
+        for p in points(way) {
+            first = std.f32.min(first, all + p.x)
+            end = std.f32.max(end, all + p.x)
+        }
+        all += wide + APART
+    }
+    let (across, up) = ((l.right - l.left) / (end - first), (l.foot - l.top) / TALL)
+    let out: Vec<Letter> = []
+    let at = -first
+    for i in 0..n {
+        let (wide, way) = outline(l.words.byte(i))
+        if !way.is_empty() { out.push(letter(points(way), l.left + at * across, l.foot, across, up)) }
+        at += wide + APART
+    }
+    out
+}
+
+@derive(Copy)
+priv struct Point { kind: u8, x: f32, y: f32 }
+
+/// The points of an outline, each with what it is for.
+priv fn points(way: str) -> Vec<Point> {
+    let out: Vec<Point> = []
+    let (kind, i): (u8, u64) = (0, 0)
+    let x: Option<f32> = .None
+    while i < way.len() {
+        let c = way.byte(i)
+        if c != '-' && (c < '0' || c > '9') {
+            if c >= 'A' && c <= 'Z' { kind = c }
+            i += 1
+            continue
+        }
+        let less = c == '-'
+        if less { i += 1 }
+        let n: f32 = 0.0
+        while i < way.len() && way.byte(i) >= '0' && way.byte(i) <= '9' {
+            n = n * 10.0 + (way.byte(i) - '0').to_f32()
+            i += 1
+        }
+        if less { n = -n }
+        if x is .Some(at) {
+            out.push(Point { kind, x: at, y: n })
+            x = .None
+        } else {
+            x = .Some(n)
+        }
+    }
+    out
+}
+
+priv fn letter(way: Vec<Point>, left: f32, foot: f32, across: f32, up: f32) -> Letter {
+    let l = Letter { sides: [], left: 99999.0, right: -99999.0, top: 99999.0, foot: -99999.0 }
+    let (x, y, from_x, from_y) = (0.0f32, 0.0f32, 0.0f32, 0.0f32)
+    let i: u64 = 0
+    while i < way.len() {
+        let (a, b) = (left + way[i].x * across, foot - way[i].y * up)
+        if way[i].kind == 'M' {
+            if i > 0 { l.side(x, y, from_x, from_y) }
+            from_x = a
+            from_y = b
+        } else if way[i].kind == 'L' {
+            l.side(x, y, a, b)
+        } else {
+            i += 1
+            let (c, d) = (left + way[i].x * across, foot - way[i].y * up)
+            let (px, py) = (x, y)
+            for k in 1u32..=6 {
+                let t = k.to_f32() / 6.0
+                let (u, v, w) = ((1.0 - t) * (1.0 - t), 2.0 * t * (1.0 - t), t * t)
+                let (qx, qy) = (u * x + v * a + w * c, u * y + v * b + w * d)
+                l.side(px, py, qx, qy)
+                px = qx
+                py = qy
+            }
+            a = c
+            b = d
+        }
+        x = a
+        y = b
+        i += 1
+    }
+    l.side(x, y, from_x, from_y)
+    l
+}
+priv fn Letter.side(mut l: Letter, x0: f32, y0: f32, x1: f32, y1: f32) {
+    l.sides.push(Side { x0, y0, x1, y1 })
+    l.left = std.f32.min(l.left, std.f32.min(x0, x1))
+    l.right = std.f32.max(l.right, std.f32.max(x0, x1))
+    l.top = std.f32.min(l.top, std.f32.min(y0, y1))
+    l.foot = std.f32.max(l.foot, std.f32.max(y0, y1))
+}
+
+/// Further out than this nobody asks how far it is.
+const FAR: f32 = 24.0
+
+/// How far a place lies inside of the nearest letter, below 0 outside of all of them, and never less than -FAR.
+fn inside(all: [Letter], x: f32, y: f32) -> f32 {
+    let most = -FAR
+    for l in all {
+        if x < l.left - FAR || x > l.right + FAR || y < l.top - FAR || y > l.foot + FAR { continue }
+        let (near, within) = (FAR * FAR, false)
+        for s in l.sides {
+            let (ex, ey, px, py) = (s.x1 - s.x0, s.y1 - s.y0, x - s.x0, y - s.y0)
+            let along = ex * ex + ey * ey
+            let t = if along > 0.0 { std.f32.clamp((px * ex + py * ey) / along, 0.0, 1.0) } else { 0.0 }
+            let (qx, qy) = (px - ex * t, py - ey * t)
+            near = std.f32.min(near, qx * qx + qy * qy)
+            if (s.y0 > y) != (s.y1 > y) && x < s.x0 + ex * (y - s.y0) / ey { within = !within }
+        }
+        let d = std.f32.sqrt(near)
+        most = std.f32.max(most, if within { d } else { -d })
+    }
+    most
+}

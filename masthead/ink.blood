@@ -1,0 +1,166 @@
+//! The print itself: how thick the ink stands at every dot, and how that looks under one light from the upper left.
+namespace masthead
+
+/// What is printed, in dots: the slab, the lines knocked out of it, and the drips that run from its lower edge.
+struct Plate { wide: u64, high: u64, left: f32, right: f32, top: f32, foot: f32, lines: Vec<Line>, drips: Vec<Drip>, knots: Vec<Knot>, dry: Vec<Dry> }
+/// Where a drip runs, how far below the slab it has come, and how thick it is.
+@derive(Copy)
+struct Drip { x: f32, long: f32, thick: f32 }
+/// A knot in the wood of the block: the grain runs around it.
+@derive(Copy)
+struct Knot { x: f32, y: f32, size: f32 }
+
+/// A place where the ink ran out: its middle, how far it goes to the sides and up and down, and how much is missing there, 0 to 1.
+@derive(Copy)
+struct Dry { x: f32, y: f32, across: f32, down: f32, much: f32 }
+
+/// The ink at every dot: how far inside of its edge, how high it stands, how wet, how much of it the wood took back, and how the grain runs.
+priv struct Ink { wide: u64, high: u64, edge: Vec<f32>, thick: Vec<f32>, wet: Vec<f32>, dry: Vec<f32>, grain: Vec<f32> }
+
+/// The light: from the upper left and the front.
+priv const SUN: [f32; 3] = [-0.50, -0.62, 0.605]
+
+/// The tone of every dot, 0 to 1, row by row; 1 is a glint, and nothing else comes near it. Below 0 there is no ink.
+fn tones(p: Plate) -> Vec<f32> {
+    let ink = press(p)
+    let out = Vec.with_capacity<f32>(p.wide * p.high)
+    for y in 0..p.high { for x in 0..p.wide { out.push(ink.look(p, x, y)) } }
+    out
+}
+
+priv fn press(p: Plate) -> Ink {
+    let all = p.wide * p.high
+    let ink = Ink {
+        wide: p.wide, high: p.high, edge: Vec.with_capacity(all), thick: Vec.with_capacity(all), wet: Vec.with_capacity(all)
+        dry: Vec.with_capacity(all), grain: Vec.with_capacity(all)
+    }
+    let letters: Vec<Letter> = []
+    for l in p.lines { letters.append_move(l.set()) }
+    for row in 0..p.high {
+        for col in 0..p.wide {
+            let (x, y) = (col.to_f32() + 0.5, row.to_f32() + 0.5)
+            let slab = slab(p, x, y)
+            let run = drips(p, x, y)
+            // The cut edge of a letter is nearly clean: ink only creeps over it here and there.
+            let cut = -inside(letters, x, y) - 0.7 * (rough(x * 0.10, y * 0.10, 21) - 0.5) - 0.3
+            let body = joined(slab, run, 7.0)
+            let edge = std.f32.min(body, cut)
+            // Where the block was lifted last the ink was drawn into a thick lip, and what runs is round all through.
+            let lip = ramp(y, p.foot - 21.0, p.foot - 5.0) * ramp(cut, 0.0, 9.0)
+            let wet = std.f32.max(lip, ramp(run, -2.0, 1.5) * ramp(y, p.foot - 17.0, p.foot - 4.0))
+            let grain = grain(p, x, y)
+            let dry = dry(p, x, y) * (1.0 - wet) * ramp(cut, 2.5, 5.0)
+            // The edge itself is torn finer than the ink behind it is thick.
+            let side = std.f32.min(x - p.left, p.right - x) < 5.0 && y < p.foot - 3.0
+            let torn = if wet > 0.5 && !side { edge } else { std.f32.min(body - torn(x, y), cut) }
+            ink.edge.push(if dry > 0.18 + grain * 0.9 { -0.5 } else { torn })
+            ink.thick.push(height(x, y, edge, wet))
+            ink.wet.push(wet)
+            ink.dry.push(dry)
+            ink.grain.push(grain)
+        }
+    }
+    ink
+}
+
+/// How far inside of the slab: a plain block, with ink that was squeezed out around it.
+priv fn slab(p: Plate, x: f32, y: f32) -> f32 {
+    // The lower edge hangs where much ink came together.
+    let sag = 5.0 * ramp(noise(x * 0.035, 0.5, 91), 0.35, 0.85)
+    let far = std.f32.min(std.f32.min(x - p.left, p.right - x), std.f32.min(y - p.top, p.foot + sag - y))
+    far + 4.6 * (rough(x * 0.03, y * 0.03, 3) - 0.5)
+}
+/// What the edge of the block did not print: small steps as wood has them, not waves.
+priv fn torn(x: f32, y: f32) -> f32 {
+    let chip = if noise(x * 0.13, y * 0.13, 12) > 0.66 { 1.6f32 } else { 0.0 }
+    chip + (if noise(x * 0.35, y * 0.35, 7) > 0.62 { 1.0f32 } else { 0.0 })
+}
+
+/// How far inside of a drip.
+priv fn drips(p: Plate, x: f32, y: f32) -> f32 {
+    let most = -FAR
+    if y < p.foot - 20.0 { return most }
+    for d in p.drips {
+        let end = p.foot + d.long - d.thick
+        let mid = d.x + 0.7 * std.f32.sin(y * 0.09 + d.x)
+        // Thin where it runs, thick at the slab and in the drop at its end.
+        let t = std.f32.clamp((y - p.foot) / d.long, 0.0, 1.0)
+        let half = d.thick * (0.52 + 0.48 * ramp(t, 0.45, 0.92) + 0.55 * (1.0 - ramp(t, 0.0, 0.38))) * ramp(y, p.foot - 20.0, p.foot - 6.0)
+        let below = std.f32.max(0.0, y - end)
+        let away = std.f32.sqrt((x - mid) * (x - mid) + below * below)
+        most = std.f32.max(most, half - away)
+    }
+    most
+}
+/// Two bodies of ink that flow into each other.
+priv fn joined(a: f32, b: f32, soft: f32) -> f32 {
+    let h = std.f32.max(0.0, soft - std.f32.abs(a - b)) / soft
+    std.f32.max(a, b) + h * h * soft * 0.25
+}
+
+/// The grain of the block, 0 in a groove and 1 on a ridge. It runs along the slab and around the knots.
+priv fn grain(p: Plate, x: f32, y: f32) -> f32 {
+    let v = y + 9.0 * (noise(x * 0.012, y * 0.02, 31) - 0.5)
+    for k in p.knots {
+        let (dx, dy) = ((x - k.x) / (k.size * 2.6), (y - k.y) / k.size)
+        v += (if dy < 0.0 { -1.0f32 } else { 1.0 }) * k.size * 0.9 * std.f32.exp(-(dx * dx + dy * dy))
+    }
+    let fine = noise(x * 0.022, v * 0.55, 41)
+    let broad = noise(x * 0.009, v * 0.17, 43)
+    std.f32.clamp((fine * 0.62 + broad * 0.38 - 0.5) * 1.7 + 0.5, 0.0, 1.0)
+}
+
+/// How much ink is missing at a place.
+priv fn dry(p: Plate, x: f32, y: f32) -> f32 {
+    let most: f32 = 0.0
+    for d in p.dry {
+        let (dx, dy) = ((x - d.x) / d.across, (y - d.y) / d.down)
+        let far = std.f32.sqrt(dx * dx + dy * dy) + 0.7 * (rough(x * 0.03, y * 0.09, 55) - 0.5)
+        most = std.f32.max(most, d.much * (1.0 - ramp(far, 0.35, 1.0)))
+    }
+    most
+}
+
+/// How high the ink stands: a round shoulder at every edge with a bead behind it, a flat skin, and a lip that is round all through.
+priv fn height(x: f32, y: f32, edge: f32, wet: f32) -> f32 {
+    if edge <= 0.0 { return 0.0 }
+    let s = 1.0 - std.f32.min(edge / 5.5, 1.0)
+    let bead = 0.3 + 0.8 * noise(x * 0.03, y * 0.03, 61)
+    let far = (edge - 4.6) / 2.4
+    let flat = 5.0 * std.f32.sqrt(1.0 - s * s) + bead * std.f32.exp(-far * far)
+    let r = std.f32.min(edge, 9.0)
+    let round = 0.85 * std.f32.sqrt(r * (18.0 - r))
+    mix(flat, round, wet) + 0.9 * noise(x * 0.06, y * 0.08, 71)
+}
+
+priv fn Ink.at(k: Ink, x: i64, y: i64) -> f32 {
+    let (c, r) = (std.num.clamp(x, 0, k.wide.to_i64() - 1).to_u64(), std.num.clamp(y, 0, k.high.to_i64() - 1).to_u64())
+    k.thick[r * k.wide + c]
+}
+
+/// What the eye sees at a dot.
+priv fn Ink.look(k: Ink, p: Plate, col: u64, row: u64) -> f32 {
+    let i = row * k.wide + col
+    if k.edge[i] <= 0.0 { return -1.0 }
+    let (c, r) = (col.to_i64(), row.to_i64())
+    let (dx, dy) = ((k.at(c + 1, r) - k.at(c - 1, r)) * 0.5, (k.at(c, r + 1) - k.at(c, r - 1)) * 0.5)
+    let long = std.f32.sqrt(dx * dx + dy * dy + 1.0)
+    let (nx, ny, nz) = (-dx / long, -dy / long, 1.0 / long)
+    let (x, y) = (col.to_f32(), row.to_f32())
+    let (across, down) = (x / k.wide.to_f32(), (y - p.top) / (p.foot - p.top))
+    let lit = nx * SUN[0] + ny * SUN[1] + nz * SUN[2]
+    let tone = 0.70 - 0.13 * across - 0.09 * down + (lit - SUN[2]) * 0.80
+    // A long window is mirrored in the wet ink, bent by every hill of its skin.
+    let band = (x + y * 0.62 + (nx + ny) * 38.0) / k.wide.to_f32()
+    for (at, half) in [(0.325f32, 0.052f32), (0.408, 0.012), (0.690, 0.046), (0.764, 0.010)] {
+        tone += 0.20 * (1.0 - ramp(std.f32.abs(band - at) / half, 0.8, 1.1)) * (1.0 - k.dry[i])
+    }
+    tone -= 0.14 * k.dry[i] + 0.16 * ramp(0.46 - k.grain[i], 0.0, 0.2) * (1.0 - k.wet[i]) * ramp(k.edge[i], 2.0, 6.0)
+    // The glint: one bright line along every shoulder that looks into the light, broken where the ink is uneven.
+    let steep = std.f32.sqrt(dx * dx + dy * dy)
+    let facing = -(dx * SUN[0] + dy * SUN[1]) / std.f32.max(steep * 0.797, 0.001)
+    let on = if k.wet[i] > 0.6 { k.edge[i] >= 2.4 && k.edge[i] < 3.6 } else { k.edge[i] >= 1.0 && k.edge[i] < 2.05 }
+    if on && steep > 0.3 && k.dry[i] < 0.2 && facing > (if k.wet[i] > 0.6 { 0.40f32 } else { 0.56 }) + 0.50 * noise(x * 0.045, y * 0.045, 83) { return 1.0 }
+    // No side is without any light: the paper gives a little back, most of it to what hangs over it.
+    std.f32.clamp(tone, mix(0.17, 0.32, k.wet[i]), 0.88)
+}

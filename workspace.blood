@@ -1,5 +1,5 @@
 /// The parts of this repo. Nothing is picked up by itself, so each one is listed.
 Workspace {
-    members: ["collect", "rack", "site", "start"]
+    members: ["collect", "masthead", "rack", "site", "start"]
     toolchain: "0.0.28"
 }
