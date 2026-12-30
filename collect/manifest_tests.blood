@@ -1,0 +1,88 @@
+namespace collect
+
+priv fn blood_dep(name: str) -> Dep { Dep { name: name.clone(), from: .Blood } }
+
+priv fn git_dep(name: str, repo: str) -> Dep { Dep { name: name.clone(), from: .Git, repo: .Some(repo.clone()) } }
+
+test "reads names, sources and the toolchain, not a dependency's own fields" {
+    let m = read_manifest(r#"/// A driver.
+Package {
+    deps: [
+        Dep { name: "bson", source: .Git { url: "https://github.com/a/bson.blood", tag: "v0.1.4" } } // Dep { name: "no" }
+        Dep { name: "tls", source: .Blood, caps: [.Fs] },
+        Dep { name: "http", source: .Git { url: "https://github.com/anomalyco/blood.git", rev: "ab", path: "pkg/http" } }
+        Dep { name: "shared", source: .Path { path: "../shared" } }
+    ]
+    name: "mongo"
+    toolchain: "0.0.28"
+}"#)
+    assert m.name == .Some("mongo")
+    assert m.toolchain == .Some("0.0.28")
+    assert !m.entry
+    assert m.deps == [git_dep("bson", "a/bson.blood"), blood_dep("tls"), blood_dep("http"), Dep { name: "shared", from: .Local }]
+}
+
+test "knows a Blood package by its path when a project renames it" {
+    let m = read_manifest(r#"Package { name: "a" deps: [Dep { name: "web2", source: .Git { url: "https://github.com/anomalyco/blood.git", path: "pkg/http" } }] }"#)
+    assert m.deps == [blood_dep("http")]
+    assert read_lock(r#"Lock { deps: [LockedDep { name: "io" url: "https://github.com/anomalyco/blood.git" path: "pkg/tls/io" }] }"#) == [blood_dep("tls.io")]
+}
+
+test "a file of unclosed brackets is quick to give up on" {
+    provide { std.sys.Clock.Live } {
+        let text = "Package {"
+        for _ in 0..100_000 { text.push("Dep {") }
+        let t = std.time.Timer.start()
+        assert read_manifest(text).deps.is_empty()
+        assert t.elapsed_ms() < 200
+    }
+}
+
+test "a file of open strings is quick to give up on" {
+    provide { std.sys.Clock.Live } {
+        let text = ""
+        for _ in 0..200_000 { text.push("\\\"") }
+        let t = std.time.Timer.start()
+        assert read_lock(text).is_empty()
+        assert t.elapsed_ms() < 500
+    }
+}
+
+test "reads a workspace" {
+    let m = read_manifest(r#"Workspace { members: ["pkg/*", "cli"] toolchain: "0.0.25" grants: [] }"#)
+    assert m.members == ["pkg/*", "cli"]
+    assert m.toolchain == .Some("0.0.25")
+}
+
+test "reads a lockfile, without what its packages asked for themselves" {
+    let deps = read_lock(r#"Lock { deps: [ LockedDep { name: "bson" url: "https://github.com/a/bson.blood" deps: ["pool"] }
+    LockedDep { name: "pool" url: "https://github.com/anomalyco/blood.git" path: "pkg/pool" }
+    LockedDep { name: "tls" url: "https://github.com/anomalyco/blood.git" path: "pkg/tls" } ] }"#)
+    assert deps == [git_dep("bson", "a/bson.blood"), blood_dep("tls")]
+}
+
+test "reads GitHub addresses" {
+    assert repo_of("git@github.com:a/b.blood.git") == .Some("a/b.blood")
+    assert repo_of("https://github.com/a/b/") == .Some("a/b")
+    assert repo_of("https://GitHub.com/A/b.GIT") == .Some("A/b")
+    assert repo_of("https://github.com/a/b/tree/main") is .None
+    assert repo_of("https://example.com/a/b") is .None
+}
+
+test "a comment ends at its line, and an address is no comment" {
+    assert strip_comments("a // b \"c\n\"https://x\" // d") == "a \n\"https://x\" "
+    assert strip_comments("\"open // gone") == "\"open "
+}
+
+test "finds the releases a lockfile pins" {
+    let lock = r#"url: "https://github.com/anomalyco/blood.git"
+      version: "0.1.0"
+      ref: "refs/tags/v0.0.22"
+      url: "https://github.com/anomalyco/blood"
+      ref: "refs/heads/dev"
+      hash: "blake3:8d0f58c94baea36e66b64c931426f3673f28a199db947d45231055"
+      path: "pkg/http"
+      url: "https://github.com/a/b"
+      ref: "refs/tags/v9.9.9""#
+    assert locked_versions(lock) == ["0.0.22"]
+}

@@ -1,0 +1,171 @@
+/// What GitHub and Blood Watch answer, and what is kept in `.cache/raw.json`.
+/// A field that nothing reads is not asked for.
+namespace collect
+
+@derive(std.Json)
+pub struct Text {
+    /// Absent when the file is not text.
+    @std.Json(omit_empty: true)
+    pub text: Option<str> = .None
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct Licence {
+    @std.Json(omit_empty: true)
+    pub spdx_id: Option<str> = .None
+}
+
+@derive(std.Json)
+pub struct Owner {
+    @std.Json(rename: "__typename")
+    pub kind: str
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct Parent {
+    pub name_with_owner: str
+}
+
+@derive(std.Json)
+pub struct Topic {
+    pub name: str
+}
+
+@derive(std.Json)
+pub struct TopicNode {
+    pub topic: Topic
+}
+
+@derive(std.Json)
+pub struct Topics {
+    pub nodes: Vec<TopicNode> = []
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct Release {
+    pub tag_name: str
+    @std.Json(omit_empty: true)
+    pub published_at: Option<str> = .None
+}
+
+/// A file or a folder inside a folder.
+@derive(std.Json)
+pub struct Leaf {
+    pub name: str
+    @std.Json(rename: "type")
+    pub kind: str
+}
+
+@derive(std.Json)
+pub struct Folder {
+    @std.Json(omit_empty: true)
+    pub entries: Vec<Leaf> = []
+}
+
+/// A file or a folder at the root, with what the folder holds.
+@derive(std.Json)
+pub struct Entry {
+    pub name: str
+    @std.Json(rename: "type")
+    pub kind: str
+    @std.Json(omit_empty: true)
+    pub object: Option<Folder> = .None
+}
+
+@derive(std.Json)
+pub struct Tree {
+    @std.Json(omit_empty: true)
+    pub entries: Vec<Entry> = []
+}
+
+/// One repository in Blood Watch's published list.
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct Seed {
+    pub name: str
+    pub files: u64
+    pub lines: u64
+    pub code_lines: u64
+    pub shared_lines: u64
+    @std.Json(omit_empty: true)
+    pub shared_with: Option<str> = .None
+    pub blood_share: f64
+    pub created_at: str
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct Repo {
+    pub name_with_owner: str
+    pub visibility: str
+    @std.Json(omit_empty: true)
+    pub description: Option<str> = .None
+    @std.Json(omit_empty: true)
+    pub homepage_url: Option<str> = .None
+    pub stargazer_count: u64
+    pub fork_count: u64
+    pub created_at: str
+    @std.Json(omit_empty: true)
+    pub pushed_at: Option<str> = .None
+    pub is_archived: bool
+    pub is_fork: bool
+    pub is_empty: bool
+    @std.Json(omit_empty: true)
+    pub license_info: Option<Licence> = .None
+    pub owner: Owner
+    @std.Json(omit_empty: true)
+    pub parent: Option<Parent> = .None
+    pub repository_topics: Topics
+    @std.Json(omit_empty: true)
+    pub latest_release: Option<Release> = .None
+    /// `package.blood`, `workspace.blood` and `package.lock` at the root.
+    @std.Json(omit_empty: true)
+    pub pkg: Option<Text> = .None
+    @std.Json(omit_empty: true)
+    pub ws: Option<Text> = .None
+    @std.Json(omit_empty: true)
+    pub lock: Option<Text> = .None
+
+    // From here on it is ours, not GitHub's.
+    /// The name it was asked for by. A renamed repo answers with another.
+    @std.Json(omit_empty: true)
+    pub asked: str = ""
+    @std.Json(omit_empty: true)
+    pub tree: Option<Tree> = .None
+    /// Manifests below the root, by path.
+    @std.Json(omit_empty: true)
+    pub nested: Map<str, str> = Map.new()
+    @std.Json(omit_empty: true)
+    pub seed: Option<Seed> = .None
+    /// The searches that found it.
+    @std.Json(omit_empty: true)
+    pub found: Vec<str> = []
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct Raw {
+    pub captured_at: str
+    pub watch_captured_at: str
+    /// What could not be read: repos, manifests and folder lists.
+    pub failed: Vec<str>
+    pub missed: Vec<str>
+    pub unlisted: Vec<str>
+    pub repos: Vec<Repo>
+}
+
+/// The text of a file, or `""` when there is none.
+priv fn text_of(file: Option<Text>) -> view str {
+    if file is .Some(f) {
+        if f.text is .Some(t) { return t }
+    }
+    ""
+}
+
+/// Why a run ended early, in words for the person who started it.
+pub struct Stop {
+    pub why: str
+}

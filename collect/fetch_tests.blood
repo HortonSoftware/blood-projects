@@ -1,0 +1,126 @@
+namespace collect
+
+priv fn repo_of_json(more: str) -> Repo fails { std.json.Bad } { std.json.decode<Repo>(repo_json("a/b", "PUBLIC", more))? }
+
+priv fn with_tree(json: str) -> Repo fails { std.json.Bad } {
+    let r = repo_of_json("")?
+    r.tree = .Some(std.json.decode<Tree>(json)?)
+    r
+}
+
+const FOLDERS: str = r#"{"entries":[
+    {"name":"pkg","type":"tree","object":{"entries":[{"name":"one","type":"tree"},{"name":"two","type":"tree"},{"name":"README.md","type":"blob"}]}},
+    {"name":"app","type":"tree","object":{"entries":[{"name":"package.blood","type":"blob"}]}},
+    {"name":"sub","type":"commit","object":null},
+    {"name":"main.c","type":"blob","object":{}}]}"#
+
+test "only a root that leaves its folders open is asked for them" {
+    assert is_unclear(repo_of_json("")?)
+    assert !is_unclear(repo_of_json(text_json("pkg", "Package {}"))?)
+    assert !is_unclear(repo_of_json(text_json("ws", "Workspace { members: [\"cli\"] }"))?)
+    assert is_unclear(repo_of_json(text_json("ws", "Workspace { members: [\"pkg/*\"] }"))?)
+    let empty = repo_of_json("")?
+    empty.is_empty = true
+    assert !is_unclear(empty)
+}
+
+test "wants every manifest it can see and every member, each once" {
+    let r = with_tree(FOLDERS)?
+    assert wanted(r) == ["app/package.blood"]
+    r.ws = .Some(Text { text: .Some("Workspace { members: [\"./app/\", \"pkg/*\", \".\", \"../out\", \"deep/er\", \"*/x\"] }") })
+    assert wanted(r) == ["app/package.blood", "pkg/one/package.blood", "pkg/two/package.blood", "deep/er/package.blood"]
+}
+
+test "a fork and a repo with a lockfile need no more manifests" {
+    let r = with_tree(FOLDERS)?
+    r.is_fork = true
+    assert wanted(r).is_empty()
+    r.is_fork = false
+    r.lock = .Some(Text { text: .Some("Lock {}") })
+    assert wanted(r).is_empty()
+}
+
+test "a repo is asked for sixty manifests at most" {
+    let r = repo_of_json("")?
+    let members = ["\"m$i\"" for i in 0..100u64]
+    r.ws = .Some(Text { text: .Some("Workspace { members: [${std.text.join(members, ", ")}] }") })
+    assert wanted(r).len() == 60
+}
+
+priv fn a_world() -> World {
+    World { known: [
+        (["name:\"tool\"", "stargazerCount"], repo_json("a/tool", "PUBLIC", text_json("pkg", "Package { name: \"tool\" }"))),
+        (["name:\"old\"", "stargazerCount"], repo_json("a/new", "PUBLIC", "")),
+        (["name:\"secret\"", "stargazerCount"], repo_json("a/secret", "PRIVATE", "")),
+        (["name:\"new\"", "tree:object"], "{\"tree\":{\"entries\":[{\"name\":\"app\",\"type\":\"tree\",\"object\":{\"entries\":[{\"name\":\"package.blood\",\"type\":\"blob\"}]}}]}}"),
+        (["name:\"new\"", "HEAD:app/package.blood"], "{\"o\":{\"text\":\"Package {}\"}}"),
+    ] }
+}
+
+test "reads the named repos and no others, and keeps public ones only" {
+    provide {
+        std.sys.MemFs, std.sys.Clock.Test, std.sys.Stdio.Null, std.tasks.Tasks.Deterministic, GitHub.Patient,
+        Lists.Fake(["a/old", "z/other"]), Wire.World(a_world()),
+    } {
+        fetch(FetchPlan { folder: "small", only: ["a/tool", "a/old", "a/secret", "a/gone"] })?
+        let raw: Raw = read_json("small/raw.json")?
+        assert [r.name_with_owner.clone() for r in raw.repos] == ["a/tool", "a/new"]
+        // A renamed repo keeps the name it was asked for by, and the count that Blood Watch has under it.
+        assert raw.repos[1].asked == "a/old" && raw.repos[1].seed is .Some(_)
+        assert raw.repos[1].nested.lookup("app/package.blood") == .Some("Package {}")
+        assert raw.failed.is_empty() && raw.missed.is_empty() && raw.unlisted.is_empty()
+        for q in Sent.queries() { assert !q.contains("search(") && !q.contains("other") }
+        // Facts, the two that did not come back once more, one list of folders, one manifest.
+        assert Sent.count() == 4
+
+        // Again: every stage is kept, so only what is not is asked for.
+        fetch(FetchPlan { folder: "small", only: ["a/tool", "a/old", "a/secret", "a/gone"] })?
+        assert Sent.count() == 6
+    }
+}
+
+test "folders that can't be listed are named, and asked for again next time" {
+    let w = a_world()
+    w.whole = [("tree:object", says(502, ""))]
+    provide {
+        std.sys.MemFs, std.sys.Clock.Test, std.sys.Stdio.Null, std.tasks.Tasks.Deterministic, GitHub.Patient,
+        Lists.Fake([]), Wire.World(w),
+    } {
+        fetch(FetchPlan { folder: "small", only: ["a/tool", "a/old"] })?
+        let raw: Raw = read_json("small/raw.json")?
+        assert raw.unlisted == ["a/new"]
+        let k: Option<Kept<Vec<Listed>>> = kept("small/stage-folders.json", "")
+        assert k is .Some(all) && all.result.is_empty()
+    }
+}
+
+test "a kept stage answers for six hours, and only to the same question" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        let _ = keep("c/stage-x.json", key_of(["a", "b"]), now_ms(), "found")?
+        let same: Option<Kept<str>> = kept("c/stage-x.json", key_of(["a", "b"]))
+        assert same is .Some(k) && k.result == "found"
+        let other: Option<Kept<str>> = kept("c/stage-x.json", key_of(["ab"]))
+        assert other is .None
+        std.sys.Clock.sleep(std.time.seconds(6 * 3600))
+        let late: Option<Kept<str>> = kept("c/stage-x.json", key_of(["a", "b"]))
+        assert late is .None
+    }
+}
+
+test "starting afresh forgets every stage first" {
+    provide {
+        std.sys.MemFs, std.sys.Clock.Test, std.sys.Stdio.Null, std.tasks.Tasks.Deterministic, GitHub.Patient,
+        Lists.Fake([]), Wire.World(World { whole: [("", says(403, ""))] }),
+    } {
+        for n in ["watch", "search", "facts", "folders"] { write_file("c/stage-$n.json", "old")? }
+        write_file("c/raw.json", "the last good one")?
+        assert (try fetch(FetchPlan { folder: "c", fresh: true, only: ["a/b"] })) is .Err(_)
+        for n in ["search", "facts", "folders"] { assert !std.sys.Fs.exists("c/stage-$n.json")? }
+        // A run that GitHub stopped leaves what was read before.
+        assert std.sys.Fs.read_text("c/raw.json")? == "the last good one"
+    }
+}
+
+test "writes a time the way the first site did" {
+    assert stamp(1_798_663_154_018) == "2026-12-30T20:39:14.018Z"
+}

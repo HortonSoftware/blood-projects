@@ -1,0 +1,179 @@
+/// Sorts a project into at most two kinds from its own words: name, topics, description, and the packages it uses.
+namespace collect
+
+pub struct Words {
+    pub name: str
+    pub topics: Vec<str>
+    pub description: str
+    pub packages: Vec<str>
+}
+
+/// One kind: its words, and the packages of Blood that speak for it.
+priv struct Rule {
+    id: str
+    label: str
+    words: str
+    packages: Vec<str> = []
+}
+
+/// The order is the order of the filter on the site.
+priv fn rules() -> Vec<Rule> {
+    [
+        Rule {
+            id: "ai"
+            label: "AI and agents"
+            words: r"\b(ai|llms?|agents?|agentic|mcp|gpt|claude|codex|openai|anthropic|ollama|inference|gguf|llama|qwen|deepseek|whisper|embeddings?|rag|neural|machine[- ]learning|deep[- ]learning|transformers?|tokenizers?|diffusion|chatbots?|copilot|opencode|skills?|speech[- ]to[- ]text|text[- ]to[- ]speech|tts|stt|prompts?|vector (search|database|db)|reinforcement learning)\b"
+        }
+        Rule {
+            id: "web"
+            label: "Web and APIs"
+            words: r"\b(web ?(framework|server|app|site|sockets?)|websites?|https? (server|client|framework|router)|rest( api)?|api (server|client|framework|gateway)|graphql|grpc|html|css|htmx|router|middleware|backend|frontend|full[- ]?stack|ssr|static site|blog|cms|wasm|webassembly|reverse proxy|load balancer|sdk|webhooks?|url shortener|rss|scraper|crawler|browser|discord|telegram|slack)\b"
+            packages: ["web", "router", "html", "css"]
+        }
+        Rule {
+            id: "data"
+            label: "Databases and storage"
+            words: r"\b(databases?|dbms|sql|sqlite|postgres(ql)?|mysql|mongodb?|redis|valkey|key[- ]value|kv|orm|query (builder|engine)|olap|storage( engine)?|object store|s3|cache|lsm|b-?tree|parquet|arrow|duckdb|search engine|full[- ]text|time[- ]?series|message (queue|broker)|kafka|queue|event sourcing)\b"
+            packages: ["bsqlite", "sqlite", "postgres", "redis", "sql"]
+        }
+        Rule {
+            id: "desktop"
+            label: "Desktop apps"
+            words: r"\b(desktop|macos app|native app|gui|menu ?bar|launcher|window manager|compositor|wayland|system tray|screen recorder|screenshots?|note[- ]?taking|notes app|markdown (editor|viewer)|file manager|text editor|office|calendar|clipboard|spreadsheet|pdf (viewer|reader|editor)|ide|bloodui|winui|appkit|gtk|todo app|(e-?)?mail client)\b"
+            packages: ["ui"]
+        }
+        Rule {
+            id: "terminal"
+            label: "Terminal and CLI"
+            words: r"\b(cli|tui|terminal|command[- ]line|shell|coreutils|prompt line|multiplexer|tmux|dotfiles|statusline|grep|unix tools?|console)\b"
+            packages: ["tui", "cli", "term", "vt"]
+        }
+        Rule {
+            id: "games"
+            label: "Games and graphics"
+            words: r"\b(games?|game engine|gamedev|chess|tetris|minecraft|voxel|doom|snake|roguelike|emulators?|game ?boy|nes|chip-?8|raylib|sdl[23]?|vulkan|opengl|webgpu|render(er|ing)|ray ?tracer|ray ?tracing|3d|2d|shaders?|gpu|physics|sprites?|roblox|godot|graphics|platformer|arcade|sudoku|flappy|pong)\b"
+            packages: ["game", "gpu", "sdl", "gfx"]
+        }
+        Rule {
+            id: "media"
+            label: "Audio, video and images"
+            words: r"\b(audio|music|synth(esizer)?|midi|mp3|video|ffmpeg|codec|h\.?26[45]|av1|streaming player|media player|images?|png|jpe?g|webp|svg|photo|camera|podcast|sound|subtitles?|films?|movies?|animations?|fonts?|vst|daw|screen recording)\b"
+            packages: ["audio", "video", "image", "svg", "png"]
+        }
+        Rule {
+            id: "tools"
+            label: "Developer tools"
+            words: r"\b(developer[- ]tools?|devtools?|dev tools?|compilers?|transpil\w+|interpreters?|programming language|lsp|language server|linters?|formatters?|debuggers?|profilers?|tree-?sitter|grammar|syntax highlight\w*|vs ?code|vscode|neovim|nvim|vim|emacs|zed|jetbrains|sublime|helix|git( client| hosting| forge)?|github action|ci|package manager|build (system|tool)|bundler|test(ing)? (framework|runner|library)|benchmarks?|benchmarking|code (review|search|analysis)|static analysis|documentation generator|parser generator|bindings?|ffi|regex|vm|virtual machine|javascript engine|js runtime|nix|homebrew|playground|scaffold\w*|templates?|boilerplate|starter)\b"
+        }
+        Rule {
+            id: "systems"
+            label: "Systems and infrastructure"
+            words: r"\b(kernel|operating system|os|osdev|bootloader|hypervisor|vmm|firecracker|containers?|docker|oci|kubernetes|k8s|orchestrat\w+|sandbox(es|ing)?|embedded|firmware|microcontrollers?|esp32|stm32|rp2040|raspberry pi|arduino|risc-?v|bare[- ]metal|drivers?|file ?system|allocator|observability|monitoring|metrics|telemetry|otlp|traces|disk (explorer|usage)|opentelemetry|logging|system monitor|deploy(ment)?|self[- ]host(ed|ing)?|homelab|infrastructure|distributed|consensus|raft|scheduler|durable|workflow engine|robotics?|ros|iot|zmk|keyboards?|usb|bluetooth)\b"
+        }
+        Rule {
+            id: "security"
+            label: "Networking and security"
+            words: r"\b(security|crypto(graphy|graphic)?|encrypt(ion|ed)?|passwords?|secrets?|auth(entication)?|oauth|jwt|tls|ssl|ssh|vpn|wireguard|tunnel|firewall|proxy|dns|dds|tcp|udp|quic|network(ing)?|packets?|p2p|peer[- ]to[- ]peer|torrent|bittorrent|scanner|vulnerabilit(y|ies)|malware|reverse engineering|pentest\w*|blockchain|bitcoin|ethereum|solana|wallet|zero[- ]knowledge|zk|post[- ]quantum)\b"
+            packages: ["tls", "crypto", "ssh", "quic", "dns"]
+        }
+        Rule {
+            id: "science"
+            label: "Science, maths and finance"
+            words: r"\b(science|scientific|math(s|ematics|ematical)?|numerical|linear algebra|matri(x|ces)|tensors?|statistics|simulat(ion|or|ions)|bioinformatics|genom(e|ics)|chemistry|physics|astronomy|geospatial|gis|weather|quant(itative)?|trading|finance|financial|fintech|ledger|accounting|backtest\w*|data ?frames?|dataframe|solver|optimi[sz]ation|theorem|proofs?|formal verification|plot(ting)?|charts?|quantum)\b"
+        }
+        Rule {
+            id: "learning"
+            label: "Learning and lists"
+            words: r"\b(awesome|curated|learn(ing)?|tutorials?|exercises?|course|book|examples?|cookbook|cheat ?sheet|advent[- ]of[- ]code|aoc|leetcode|katas?|exploring|experiments?|experimenting|playing (around )?with|hello[- ]world|practice|workshop|notes on|guide|bloodlings|challenges?|getting started|test repo|first (project|program))\b"
+        }
+    ]
+}
+
+/// The rules, ready to use. Reading the patterns takes a moment, so make one and keep it.
+pub struct Sorter {
+    priv rules: Vec<Rule>
+    priv words: Vec<regex.Matcher>
+}
+
+pub fn Sorter.new() -> Sorter fails { Stop } {
+    let rules = rules()
+    let words: Vec<regex.Matcher> = Vec.with_capacity(rules.len())
+    for r in rules {
+        // Bytes, not Unicode: "k8s" must not match a Kelvin sign.
+        let m = regex.Matcher.compile("(?i)${r.words}", regex.CompileOptions { unicode: false, budget: .Runtime }) catch {
+            _ => fail Stop { why: "The words for ${r.id} are no pattern" }
+        }
+        words.push(m)
+    }
+    Sorter { rules, words }
+}
+
+/// Each kind's short name and its label.
+pub fn kind_labels() -> Vec<(str, str)> { [(r.id.clone(), r.label.clone()) for r in rules()] }
+
+/// How many different words of a kind `text` has, up to `most`.
+priv fn count(m: regex.Matcher, text: str, most: u64) -> f64 {
+    let seen: Set<str> = Set.new()
+    // Captures, because they take the first alternative that fits. A plain search takes the longest, and counts otherwise.
+    for c in m.captures_all(text) {
+        if c.text(text, 0) is .Some(word) { let _ = seen.insert(std.text.ascii_lower_str(word)) }
+    }
+    std.num.min(seen.len(), most).to_f64()
+}
+
+/// "BloodPlayer_kit" as words: "Blood Player kit".
+priv fn spaced(name: str) -> str {
+    let out = ""
+    for i in 0..name.len() {
+        let b = name.byte(i)
+        if b == '-' || b == '_' || b == '.' || b == '/' {
+            if i == 0 || !out.ends_with(" ") { out.push(" ") }
+            continue
+        }
+        if i > 0 && std.text.is_ascii_upper(b) && std.text.is_ascii_lower(name.byte(i - 1)) { out.push(" ") }
+        std.text.push_scalar(mut out, b.to_u32())
+    }
+    out
+}
+
+/// The byte where the first `units` UTF-16 units of `s` end.
+priv fn utf16_cut(s: str, units: u64) -> u64 {
+    let at: u64 = 0
+    let n: u64 = 0
+    for c in s.chars() {
+        let code: u32 = c
+        n += if code > 0xFFFF { 2 } else { 1 }
+        if n > units { return at }
+        at += if code < 0x80 { 1 } else if code < 0x800 { 2 } else if code < 0x10000 { 3 } else { 4 }
+    }
+    at
+}
+
+pub fn Sorter.kinds_of(s: Sorter, w: Words) -> Vec<str> {
+    let name = spaced(w.name)
+    let topics = std.text.join([t.replace("-", " ") for t in w.topics], " , ")
+    // What a project is comes first in its description; what it happens to support comes later.
+    let cut = utf16_cut(w.description, 90)
+    let first: view str = w.description[..cut]
+    let rest: view str = w.description[cut..]
+    let scores: Vec<(u64, f64)> = []
+    for i in 0..s.rules.len() {
+        let m = s.words[i]
+        let score = 3.0 * count(m, name, 1) + 2.0 * count(m, topics, 3) + 3.0 * count(m, first, 2) + count(m, rest, 2)
+        for p in s.rules[i].packages {
+            if w.packages.contains(p) {
+                score += 1.5
+                break
+            }
+        }
+        if score >= 1.5 { scores.push((i, score)) }
+    }
+    // The best first; of two alike, the one the site lists first.
+    scores.sort_by { a, b => if a.1 > b.1 { .Less } else if a.1 < b.1 { .Greater } else { a.0.cmp(b.0) } }
+    let out: Vec<str> = []
+    for i in 0..scores.len() {
+        let score = scores[i].1
+        if out.len() < 2 && (i == 0 || (score >= 2.0 && score >= scores[0].1 * 0.6)) { out.push(s.rules[scores[i].0].id.clone()) }
+    }
+    out
+}

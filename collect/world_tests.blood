@@ -1,0 +1,87 @@
+/// A GitHub that is made up, for the tests. No test asks the real one anything.
+namespace collect
+
+/// What the made-up GitHub knows and how it fails.
+pub struct World {
+    /// The answers to the first requests, whatever they ask.
+    pub first: Vec<Answer> = []
+    /// Then: a request with this text in it always gets this answer.
+    pub whole: Vec<(str, Answer)> = []
+    /// Then, question by question: one with all of these words gets this JSON. Any other gets null.
+    pub known: Vec<(Vec<str>, str)> = []
+}
+
+/// What the made-up GitHub was asked.
+pub shareable service Sent {
+    fn count() -> u64;
+    fn queries() -> Vec<str>;
+}
+
+priv struct Book {
+    world: World
+    queries: Vec<str> = []
+}
+
+priv fn open_book(move world: World) -> Shared<Mutex<Book>> { Shared.new_mutex<Book>(Book { world }) }
+
+pub layer Wire.World(move world: World): Wire, Sent {
+    let book: Shared<Mutex<Book>> = open_book(world)
+    fn send(query: str) -> Answer {
+        book.with_mutex { mut b =>
+            b.queries.push(query.clone())
+            b.world.answer(query, b.queries.len() - 1)
+        }
+    }
+    fn count() -> u64 { book.with_mutex { mut b => b.queries.len() } }
+    fn queries() -> Vec<str> { book.with_mutex { mut b => b.queries.clone() } }
+}
+
+priv fn World.answer(w: World, query: str, n: u64) -> Answer {
+    if n < w.first.len() { return w.first[n].clone() }
+    for p in w.whole {
+        if query.contains(p.0) { return p.1.clone() }
+    }
+    let body = "{\"data\":{"
+    for line in query.lines() {
+        let at: u64 = if line.starts_with("{") { 1 } else { 0 }
+        let colon = line.find(":") ?? 0
+        if colon < at + 2 || line.byte(at) != 'r' || !std.text.is_ascii_digit(line.byte(at + 1)) { continue }
+        let said = "null"
+        for k in w.known {
+            if k.0.all({ word => line.contains(word) }) {
+                said = k.1.clone()
+                break
+            }
+        }
+        body.push("\"${line[at..colon]}\":$said,")
+    }
+    body.push("\"rateLimit\":{\"cost\":1}}}")
+    says(200, body)
+}
+
+priv fn says(status: u64, body: str) -> Answer { Answer { status, headers: Map.new(), body: body.clone(), trouble: "" } }
+
+priv fn says_with(status: u64, headers: Vec<(str, str)>, body: str) -> Answer {
+    let a = says(status, body)
+    for h in headers { a.headers.insert(h.0.clone(), h.1.clone()) }
+    a
+}
+
+/// The JSON of a repo as GitHub sends it, with `more` fields in front of the usual ones.
+priv fn repo_json(name: str, visibility: str, more: str) -> str {
+    let rest = r#""stargazerCount":1,"forkCount":0,"createdAt":"2026-12-20T00:00:00Z","isArchived":false,"isFork":false,"isEmpty":false,"owner":{"__typename":"User"},"repositoryTopics":{"nodes":[]}}"#
+    "{\"nameWithOwner\":\"$name\",\"visibility\":\"$visibility\",$more$rest"
+}
+
+priv fn text_json(field: str, text: str) -> str { "\"$field\":{\"text\":${std.json.encode(text)}}," }
+
+/// Blood Watch's list, with nothing in it but `names`.
+pub layer Lists.Fake(move names: Vec<str>): Lists {
+    fn blood_watch() -> Result<Watch, str> {
+        .Ok(Watch { captured_at: "2026-12-30T00:00:00Z", repos: [seed_of(n, "2026-12-20T00:00:00Z") for n in names] })
+    }
+}
+
+priv fn seed_of(name: str, born: str) -> Seed {
+    Seed { name: name.clone(), files: 1, lines: 100, code_lines: 80, shared_lines: 0, blood_share: 0.5, created_at: born.clone() }
+}

@@ -1,0 +1,191 @@
+/// Finds repositories that might use Blood. Nothing here is trusted: fetch checks each one's files.
+namespace collect
+
+/// The day Blood came out.
+priv const LAUNCH: str = "2026-12-12"
+
+priv const WATCH: str = "https://blood-watch.kit-langton.workers.dev/data/latest.json"
+
+/// Blood Watch's published list (MIT), which also carries line counts we don't have to repeat.
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct Watch {
+    pub captured_at: str
+    pub repos: Vec<Seed>
+}
+
+pub shareable service Lists {
+    fn blood_watch() -> Result<Watch, str>;
+}
+
+pub layer Lists.Curl: Lists needs { std.sys.Process } {
+    fn blood_watch() -> Result<Watch, str> {
+        let cmd = std.sys.command("curl")
+        for a in ["-sSfL", "--proto", "=https", "--max-time", "60", WATCH] { std.sys.arg(mut cmd, a) }
+        let out = std.sys.run_bytes(cmd, 0) catch { e => return .Err("curl: ${e.kind.message()}") }
+        if !(out.status is .Code(0)) { return .Err(std.text.from_utf8_lossy(out.stderr).trim().clone()) }
+        let watch: Watch = std.json.decode_bytes(out.stdout) catch { e => return .Err(e.format()) }
+        .Ok(watch)
+    }
+}
+
+/// A repo that a search found, and the searches that found it.
+@derive(std.Json)
+pub struct Found {
+    pub name: str
+    pub terms: Vec<str>
+}
+
+/// When a repo was made: a day, or a part of one once a day holds more than GitHub will hand over.
+@derive(Copy, Eq, std.Show)
+priv enum Made {
+    BeforeLaunch
+    /// Seconds since 1970, both ends included.
+    Within { from: i64, to: i64 }
+}
+
+priv struct Search {
+    term: str
+    made: Made
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+priv struct Page {
+    repository_count: u64
+    page_info: PageInfo
+    nodes: Vec<Option<Hit>>
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+priv struct PageInfo {
+    has_next_page: bool
+    @std.Json(omit_empty: true)
+    end_cursor: Option<str> = .None
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+priv struct Hit {
+    @std.Json(omit_empty: true)
+    name_with_owner: str = ""
+    @std.Json(omit_empty: true)
+    visibility: str = ""
+}
+
+priv const A_DAY: i64 = 86_400
+
+/// GitHub hands over this many results of a search and no more.
+priv const MOST_RESULTS: u64 = 1000
+
+/// Before launch "blood" means medicine and games, so only the unmistakable terms go back that far.
+priv fn terms() -> Vec<(str, bool)> {
+    [
+        ("topic:blood-lang", true), ("topic:bloodlang", true), ("topic:blood-language", true), ("topic:blood", false), ("topic:bloodui", false),
+        ("blood-lang.org in:readme,description", false), ("\"blood lang\" in:name,description,readme", false),
+        ("\"package.blood\" in:readme", false), ("\"written in blood\" in:description,readme", false),
+    ]
+}
+
+priv fn seconds_of(day: str) -> i64 fails { Stop } {
+    let t = std.time.parse_rfc3339("${day}T00:00:00Z") catch { std.Malformed { .. } => fail Stop { why: "$day is no day" } }
+    t.ns / 1_000_000_000
+}
+
+/// Every term with every day since launch, and one day more for those who are ahead of us.
+priv fn searches(today: str) -> Vec<Search> fails { Stop } {
+    let first = seconds_of(LAUNCH)?
+    let days = (seconds_of(today)? - first) / A_DAY + 2
+    let out: Vec<Search> = []
+    for t in terms() {
+        if t.1 { out.push(Search { term: t.0.clone(), made: .BeforeLaunch }) }
+        for d in 0..days {
+            let from = first + d * A_DAY
+            out.push(Search { term: t.0.clone(), made: .Within { from, to: from + A_DAY - 1 } })
+        }
+    }
+    out
+}
+
+priv fn moment(s: i64) -> str { std.time.format_rfc3339(std.time.Timestamp { ns: s * 1_000_000_000 }) }
+
+priv fn created(made: Made) -> str {
+    match made {
+        .BeforeLaunch => "<$LAUNCH"
+        .Within { from, to } => {
+            if to - from == A_DAY - 1 { head(moment(from), 10) } else { "${moment(from)}..${moment(to)}" }
+        }
+    }
+}
+
+/// Both halves of a span, or nothing when it is a minute or less.
+priv fn halves(made: Made) -> Option<(Made, Made)> {
+    let .Within { from, to } = made else { return .None }
+    if to - from <= 60 { return .None }
+    let middle = (from + to) / 2
+    .Some((.Within { from, to: middle }, .Within { from: middle + 1, to }))
+}
+
+/// Everything one search finds, or why it could not be read to its end.
+priv fn run_search(s: Search) -> Result<Vec<str>, Refusal> needs { GitHub, std.sys.Stdio } {
+    let out: Vec<str> = []
+    let todo: Vec<Made> = [s.made]
+    while (try todo.pop()).ok() is .Some(made) {
+        let after = ""
+        loop {
+            let words = std.json.encode("${s.term} created:${created(made)} fork:true is:public")
+            let body = match GitHub.ask("{search(type:REPOSITORY,first:100,query:$words$after){repositoryCount pageInfo{hasNextPage endCursor} nodes{... on Repository{nameWithOwner visibility}}} rateLimit{cost}}", 4) {
+                .Ok(b) => b.clone()
+                .Err(e) => return .Err(e.clone())
+            }
+            let page = read_page(body) catch { e => return .Err(.Failed("search: ${e.format()}")) }
+            if page.repository_count > MOST_RESULTS && after.is_empty() {
+                if halves(made) is .Some(h) {
+                    todo.push(h.1)
+                    todo.push(h.0)
+                    break
+                }
+                say("  over 1,000: ${s.term} ${created(made)} (${page.repository_count})")
+            }
+            for node in page.nodes {
+                // The login may see private repos. This is the first of three places that keep public ones only.
+                if node is .Some(hit) && hit.visibility == "PUBLIC" && !hit.name_with_owner.is_empty() { out.push(hit.name_with_owner.clone()) }
+            }
+            if !page.page_info.has_next_page { break }
+            after = ",after:${std.json.encode(page.page_info.end_cursor ?? "")}"
+        }
+    }
+    .Ok(out)
+}
+
+priv fn read_page(body: str) -> Page fails { std.json.Bad } {
+    let bytes = std.bytes.of_str(body)
+    std.json.Cursor.new(bytes).field("data")?.field("search")?.decode<Page>()?
+}
+
+/// GitHub's search stops at 1,000 results, so each search is cut by the day a repo was made.
+/// A search that can't be read ends the run: a list with a hole in it would look like a whole one.
+pub fn from_search(today: str) -> Vec<Found> needs { GitHub, std.sys.Stdio, std.tasks.Tasks } fails { Stop } {
+    let jobs = searches(today)?
+    let results = std.tasks.for_n_bounded<Result<Vec<str>, Refusal>>(jobs.len(), 4) { i => run_search(jobs[i]) }
+    let found: Map<str, Vec<str>> = Map.new()
+    for i in 0..results.len() {
+        match results[i] {
+            .Ok(names) => {
+                for n in names { found.push_entry(n.clone(), jobs[i].term.clone()) }
+            }
+            .Err(e) => fail Stop { why: refusal(e) }
+        }
+    }
+    let out: Vec<Found> = []
+    found.for_each { name, terms => out.push(Found { name: name.clone(), terms: terms.clone() }) }
+    out
+}
+
+priv fn refusal(r: Refusal) -> str {
+    match r {
+        .Throttled => "GitHub kept asking for a pause. Run fetch again later: it goes on from the last finished stage."
+        .Failed(why) => "GitHub: $why"
+    }
+}

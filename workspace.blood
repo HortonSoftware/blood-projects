@@ -1,0 +1,5 @@
+/// The parts of this repo that are written in Blood. List each one: nothing is picked up by itself.
+Workspace {
+    members: ["collect"]
+    toolchain: "0.0.28"
+}
