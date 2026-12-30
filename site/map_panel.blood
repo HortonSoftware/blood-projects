@@ -1,0 +1,410 @@
+//! The view with the map: search, picture, and the column beside it, which says in words and buttons what the picture shows.
+namespace site
+
+/// The two views, as tabs.
+fn views(s: State, mut v: web.View<Msg>) {
+    v.nav(key: "views", class: "views", label: "View") { v =>
+        for (list, name) in [(false, "Map"), (true, "List")] {
+            let on = s.chart.list == list
+            v.el("button", key: name, class: if on { "on" } else { "" }) { v =>
+                v.attr("type", "button")
+                if on { v.aria(.Current("page")) }
+                v.on_click(.Map(.View(list)))
+                v.text(name)
+            }
+        }
+    }
+}
+
+fn chart(s: State, mut v: web.View<Msg>) {
+    v.main(class: "mapped") { v =>
+        v.div(class: "bar") { v =>
+            bar(s, mut v)
+            types(s, mut v)
+        }
+        v.div(class: "chart") { v =>
+            v.div(key: "frame", class: if s.chart.full { "frame full" } else { "frame" }) { v => picture(s, mut v) }
+            v.section(key: "panel", id: "panel", tab: .Skip, label: "On the map") { v => column(s, mut v) }
+        }
+        said(s, mut v)
+    }
+}
+
+priv fn types(s: State, mut v: web.View<Msg>) {
+    v.label(class: "type") { v =>
+        v.span(class: "hidden") { v => v.text("Type of project") }
+        v.el("select", key: "type", id: "type") { v =>
+            option(mut v, "", "All types")
+            if s.pick.kinds.len() > 1 { option(mut v, "several", "${s.pick.kinds.len()} types") }
+            for i in 0..s.found.kinds.len() { option(mut v, kind_id(s.data, i), "${kind_label(s.data, i)} (${grouped(s.found.kinds[i].to_u64())})") }
+            v.value(if s.pick.kinds.len() > 1 { "several" } else if s.pick.kinds.is_empty() { "" } else { kind_id(s.data, s.pick.kinds[0].to_u64()) })
+            v.on(web.CHANGE) { e => .Some(.Type(e.value.clone())) }
+        }
+    }
+}
+
+priv fn picture(s: State, mut v: web.View<Msg>) {
+    let it = v.child_id("picture")
+    // In the order in which root.blood hands them on.
+    let _ = v.follow("left", it.edge(.Left))
+    let _ = v.follow("top", it.edge(.Top))
+    let _ = v.follow("wide", it.edge(.Width))
+    let _ = v.follow("high", it.edge(.Height))
+    let _ = v.follow("wheel", it.child("wheel").child("turned").edge(.Width))
+    let _ = v.follow("sharp", it.child("sharp").edge(.Width))
+    let look = "${if s.chart.drags { "drags " } else { "" }}${if s.chart.scene.hover is .Some(_) { "over" } else { "" }}"
+    v.div(key: "picture", id: "map", class: look, tab: .Yes, role: "application", label: "Map of the projects") { v =>
+        v.attr("aria-keyshortcuts", "ArrowLeft ArrowRight ArrowUp ArrowDown + - 0")
+        v.on(web.FOCUS_IN) { _ => .Some(.Map(.Focused(true))) }
+        v.on(web.FOCUS_OUT) { _ => .Some(.Map(.Focused(false))) }
+        v.on(web.POINTER_ENTER) { e => .Some(.Map(.Enter(e))) }
+        v.on(web.POINTER_LEAVE) { _ => .Some(.Map(.Leave)) }
+        v.on(web.POINTER_DOWN) { e => .Some(.Map(.Down(e))) }
+        v.on(web.POINTER_MOVE) { e => .Some(.Map(.Move(e))) }
+        v.on(web.POINTER_UP) { e => .Some(.Map(.Up(e))) }
+        v.on(web.POINTER_CANCEL) { _ => .Some(.Map(.Lost)) }
+        v.el("canvas", key: "dots", id: "dots", decorative: true) { _ => () }
+        v.el("canvas", key: "names", id: "names", decorative: true) { _ => () }
+        // A wheel turns this empty scroller, and a style sheet makes that the width of something which the framework measures.
+        v.div(key: "wheel", class: if s.chart.wheels { "wheel go" } else { "wheel" }, decorative: true) { v =>
+            v.div(class: "way") { v =>
+                v.div(class: "start") { _ => () }
+                v.div(class: "clip") { v => v.div(key: "turned", class: "turned-by") { _ => () } }
+            }
+        }
+        v.span(key: "sharp", class: "sharp", decorative: true) { _ => () }
+        if !s.chart.ready {
+            let note = if s.phase == .Failed { FAILED } else if s.chart.failed { "The map didn't load. The list has the same projects." } else { "Loading the map" }
+            v.p(class: "wait") { v => v.text(note) }
+        }
+    }
+    if !s.chart.ready { return }
+    v.div(class: "zoom", role: "group", label: "Zoom") { v =>
+        tool(mut v, "in", "+", "Zoom in", .Zoom(1.9))
+        tool(mut v, "out", "−", "Zoom out", .Zoom(0.526))
+        tool(mut v, "whole", "whole map", "", .Whole)
+        tool(mut v, "full", if s.chart.full { "close" } else { "full screen" }, "", .Full)
+    }
+}
+priv fn tool(mut v: web.View<Msg>, key: str, text: str, label: str, move m: Do) {
+    v.el("button", key: key, class: key, label: label) { v =>
+        v.attr("type", "button")
+        v.on_click(.Map(m.clone()))
+        v.text(text)
+    }
+}
+
+// ---- the column ----
+
+priv fn column(s: State, mut v: web.View<Msg>) {
+    if !s.chart.ready { return }
+    let c = s.chart.scene
+    if s.chart.adding {
+        v.p(class: "note") { v => v.text("Choose the next project on the map, or search for it.") }
+        if s.pick.q != "" { matches(s, mut v) }
+        words_button(mut v, "stop", "Stop", .Map(.Add))
+    }
+    if c.picks.len() > 1 { several(s, mut v) } else if c.focus is .Some(i) { one(s, i, mut v) } else if s.chart.adding { return } else if s.pick.q != "" { matches(s, mut v) } else { places(s, mut v) }
+}
+
+/// The first projects that a search found; one that is called just that comes before the others.
+priv fn State.matched(s: State, most: u64) -> Vec<u32> {
+    let wanted = std.text.lower(s.pick.q)
+    let named: Vec<u32> = []
+    let rest: Vec<u32> = []
+    for i in s.found.shown {
+        let p = s.data.projects[i.to_u64()]
+        let name = std.text.lower(s.data.bit(p.name))
+        if name == wanted || name[p.slash.to_u64()..] == wanted { named.push(i) } else if rest.len() < most { rest.push(i) }
+    }
+    for i in rest { if named.len() < most { named.push(i) } }
+    named
+}
+fn State.first_match(s: State) -> u32 { s.matched(1)[0] }
+
+priv fn starred(s: State, i: u32) -> str {
+    let n = s.data.projects[i.to_u64()].stars.to_u64()
+    if n == 0 { "" } else { count_of(n, "star") }
+}
+
+priv fn matches(s: State, mut v: web.View<Msg>) {
+    v.h2 { v => v.text(count_of(s.found.shown.len(), "project")) }
+    if s.found.shown.is_empty() { v.p { v => v.text("Nothing on the map matches this.") } }
+    v.ul(class: "links") { v => for i in s.matched(14) { item(mut v, "m$i") { v => choice(s, i, starred(s, i), mut v) } } }
+}
+
+/// A project as a button that goes there, and what is said about it beside its name.
+priv fn choice(s: State, i: u32, beside: str, mut v: web.View<Msg>) {
+    let p = s.data.projects[i.to_u64()]
+    let name = s.data.bit(p.name).to_owned()
+    v.el("button", class: "to") { v =>
+        v.attr("type", "button")
+        v.on_click(.Map(.Choose(i)))
+        v.span(class: "owner") { v => v.text(name[0..p.slash.to_u64()]) }
+        v.text(name[p.slash.to_u64()..])
+    }
+    if beside != "" { v.span(class: "beside") { v => v.text(beside) } }
+}
+priv fn item(mut v: web.View<Msg>, key: str, body: (mut web.View<Msg>) -> ()) { v.li(key: key) { v => body(mut v) } }
+priv fn part(mut v: web.View<Msg>, key: str, class: str, body: (mut web.View<Msg>) -> ()) { v.div(key: key, class: class) { v => body(mut v) } }
+priv fn words_button(mut v: web.View<Msg>, key: str, text: str, move m: Msg) {
+    v.el("button", key: key, class: "act") { v =>
+        v.attr("type", "button")
+        v.on_click(m.clone())
+        v.text(text)
+    }
+}
+
+priv fn places(s: State, mut v: web.View<Msg>) {
+    v.div(class: "tabs", role: "group", label: "What to list") { v =>
+        for (on, name) in [(false, "Regions"), (true, "Openings")] {
+            v.el("button", key: name, class: if s.chart.openings == on { "on" } else { "" }) { v =>
+                v.attr("type", "button")
+                v.aria(.Pressed(s.chart.openings == on))
+                v.on_click(.Map(.Openings(on)))
+                v.text(name)
+            }
+        }
+    }
+    let a = s.chart.scene.atlas
+    if s.chart.openings {
+        openings(s, mut v)
+        return
+    }
+    v.ul(key: "regions", class: "links regions") { v =>
+        let big: Vec<u32> = [i.to_u32() for i in 0..a.regions.len() if a.regions[i].level == 0]
+        big.sort_by_key { i => u32.MAX - a.regions[i.to_u64()].count }
+        for r in big {
+            item(mut v, "r$r") { v =>
+                v.el("button", class: "to") { v =>
+                    v.attr("type", "button")
+                    v.on_click(.Map(.Region(r)))
+                    v.text(a.regions[r.to_u64()].name)
+                }
+                v.span(class: "beside") { v => v.text(grouped(a.regions[r.to_u64()].count.to_u64())) }
+            }
+        }
+    }
+}
+
+/// Pairs of busy regions with little between them. What is not listed here may well exist elsewhere, so no more is said than that.
+priv fn openings(s: State, mut v: web.View<Msg>) {
+    let a = s.chart.scene.atlas
+    if a.gaps.is_empty() { v.p { v => v.text("None found.") } }
+    v.ul(key: "openings", class: "gaps") { v =>
+        for g in 0..a.gaps.len() {
+            let gap = a.gaps[g]
+            let on = s.chart.scene.gap == .Some(g.to_u32())
+            item(mut v, "g$g") { v =>
+                v.el("button") { v =>
+                    v.attr("type", "button")
+                    v.aria(.Expanded(on))
+                    v.on_click(.Map(.Gap(g.to_u32())))
+                    v.span { v => v.text(a.regions[gap.a.to_u64()].name) }
+                    v.el("i") { v => v.text(" × ") }
+                    v.span { v => v.text(a.regions[gap.b.to_u64()].name) }
+                }
+                v.p { v => v.text(if gap.have == 0 { "nothing listed here joins them" } else { "${count_of(gap.have.to_u64(), "link")}, by chance about ${grouped(gap.expect.to_u64())}" }) }
+                if on && !gap.near.is_empty() {
+                    v.h3 { v => v.text("Closest to both") }
+                    v.ul(class: "links") { v => for i in gap.near { item(mut v, "n$i") { v => choice(s, i, "", mut v) } } }
+                }
+            }
+        }
+    }
+}
+
+priv const SHORT: u64 = 6
+
+priv fn one(s: State, i: u32, mut v: web.View<Msg>) {
+    let d = s.data
+    let p = d.projects[i.to_u64()]
+    let name = d.bit(p.name).to_owned()
+    let a = s.chart.scene.atlas
+    v.h2(class: "title") { v =>
+        v.span(class: "owner") { v => v.text(name[0..p.slash.to_u64()]) }
+        v.text(name[p.slash.to_u64()..])
+    }
+    if p.about.len > 0 { v.p(class: "about") { v => v.text(d.bit(p.about)) } }
+    v.p(class: "meta") { v => v.text("${count_of(p.stars.to_u64(), "star")}, updated ${ago(p.pushed, s.now)}") }
+    v.div(class: "acts") { v =>
+        out_link(mut v, "https://github.com/$name", "open") { v => v.text("Open on GitHub ↗") }
+        if !s.chart.adding { words_button(mut v, "add", "Compare", .Map(.Add)) }
+        words_button(mut v, "close", "Close", .Map(.Close))
+    }
+    let (forks, uses, used, owner, packs): (Vec<(u32, str)>, Vec<(u32, str)>, Vec<(u32, str)>, Vec<(u32, str)>, Vec<(u32, str)>) = ([], [], [], [], [])
+    let alike: Vec<(u32, str)> = []
+    for at in a.links_of(i) {
+        let l = a.links[at.to_u64()]
+        let o = l.other(i)
+        match l.kind {
+            map.USES => if forked(d, l.a, l.b) {
+                if l.a == i { uses.push((o, "it is a fork of this")) } else { forks.push((o, "")) }
+            } else if l.a == i { uses.push((o, "")) } else { used.push((o, "")) }
+            // The links of an owner only string its projects together; the names say which they all are.
+            map.OWNER => ()
+            map.PACKAGES => packs.push((o, std.text.join(shared_packages(d, [i, o]), ", ")))
+            _ => alike.push((o, std.text.join(a.reasons(l), ", ")))
+        }
+    }
+    let mine = owner_of(d, i)
+    for o in 0..d.projects.len() { if o.to_u32() != i && owner_of(d, o.to_u32()) == mine { owner.push((o.to_u32(), "")) } }
+    owner.sort_by_key { o => u32.MAX - d.projects[o.0.to_u64()].stars }
+    group(s, mut v, 0, "Uses", true, uses)
+    group(s, mut v, 1, "Used by", true, used)
+    group(s, mut v, 2, "Same owner", true, owner)
+    group(s, mut v, 3, "Shares packages", true, packs)
+    group(s, mut v, 4, "About the same thing?", false, alike)
+    group(s, mut v, 5, "Forks", true, forks)
+    if a.links_of(i).is_empty() { v.p(class: "group") { v => v.text("Nothing listed here is joined to it.") } }
+}
+priv fn owner_of(d: Data, i: u32) -> str {
+    let p = d.projects[i.to_u64()]
+    d.text[p.name.at.to_u64()..(p.name.at + p.slash).to_u64()].clone()
+}
+priv fn forked(d: Data, fork: u32, parent: u32) -> bool {
+    let p = d.projects[fork.to_u64()].parent
+    p.len > 0 && d.bit(p) == d.bit(d.projects[parent.to_u64()].name)
+}
+
+/// Projects joined for one reason. The stroke before the title is that of their lines on the map: whole for a fact, dotted for a guess.
+priv fn group(s: State, mut v: web.View<Msg>, kind: u8, title: str, fact: bool, every: Vec<(u32, str)>) {
+    if every.is_empty() { return }
+    // What the filters let through stands first: it is on the map too.
+    let all = [x.clone() for x in every if s.chart.scene.shown[x.0.to_u64()]]
+    all.append_move([x.clone() for x in every if !s.chart.scene.shown[x.0.to_u64()]])
+    part(mut v, "group-$kind", if fact { "group fact" } else { "group guess" }) { v =>
+        v.h3 { v => v.text(title) }
+        let most = if s.chart.opened.contains(kind) { all.len() } else if all.len() <= SHORT + 1 { all.len() } else { SHORT }
+        v.ul(class: "links") { v => for at in 0..most { item(mut v, "l${all[at].0}") { v => choice(s, all[at].0, all[at].1, mut v) } } }
+        if most < all.len() { words_button(mut v, "more-$kind", "${all.len() - most} more", .Map(.All(kind))) }
+    }
+}
+
+// ---- several ----
+
+priv fn shared_packages(d: Data, all: [u32]) -> Vec<str> {
+    [d.bit(d.packages[u.to_u64()].name).to_owned() for u in d.uses(d.projects[all[0].to_u64()]) if everyone(all[1..], { i => d.uses(d.projects[i.to_u64()]).to_vec().contains(u) })]
+}
+priv fn everyone(all: [u32], ok: u32 -> bool) -> bool {
+    for i in all { if !ok(i) { return false } }
+    true
+}
+
+/// The words of a project that mean something on the map, and its types and packages, each once.
+priv fn traits_of(s: State, i: u32, terms: Set<str>) -> Vec<(u8, str)> {
+    let d = s.data
+    let p = d.projects[i.to_u64()]
+    let out: Vec<(u8, str)> = [(0, d.kinds[k].1.clone()) for k in 0..d.kinds.len() if p.kinds >> k.to_u16() & 1 == 1]
+    for u in d.uses(p) { out.push((1, d.bit(d.packages[u.to_u64()].name).to_owned())) }
+    let seen: Set<str> = Set.new()
+    let words = d.bit(p.words).to_owned()
+    for w in words.split(" ") {
+        let word = bare(w)
+        if terms.contains(word) && !seen.contains(word) {
+            seen.insert(word.clone())
+            out.push((2, word))
+        }
+    }
+    out
+}
+
+/// A word without the marks before and after it.
+priv fn bare(w: str) -> str {
+    let (from, to) = (0u64, w.len())
+    while from < to && !is_plain(w.byte(from)) { from += 1 }
+    while to > from && !is_plain(w.byte(to - 1)) { to -= 1 }
+    w[from..to].clone()
+}
+priv fn is_plain(b: u8) -> bool { (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b > 127 }
+
+priv fn several(s: State, mut v: web.View<Msg>) {
+    let c = s.chart.scene
+    let picks = c.picks
+    let terms: Set<str> = Set.new()
+    for t in c.atlas.terms { terms.insert(t.clone()) }
+    let all = [traits_of(s, i, terms) for i in picks]
+    v.h2 { v => v.text("${picks.len()} projects") }
+    v.ul(class: "links picks") { v =>
+        for i in picks {
+            item(mut v, "p$i") { v =>
+                choice(s, i, "", mut v)
+                let key = "x$i"
+                let label = "Leave out ${s.name_of(i)}"
+                v.el("button", key: key, class: "act", label: label) { v =>
+                    v.attr("type", "button")
+                    v.on_click(.Map(.Remove(i)))
+                    v.text("×")
+                }
+            }
+        }
+    }
+    v.div(class: "acts") { v =>
+        if picks.len() < MOST_PICKS && !s.chart.adding { words_button(mut v, "add", "Add another", .Map(.Add)) }
+        words_button(mut v, "close", "Close", .Map(.Close))
+    }
+    v.div(key: "share", class: "group") { v =>
+        v.h3 { v => v.text("They share") }
+        let same = [t.clone() for t in all[0] if everyone([n.to_u32() for n in 1..all.len()], { n => all[n.to_u64()].contains(t) })]
+        if same.is_empty() { v.p { v => v.text("Nothing listed here.") } } else { said_traits(mut v, same) }
+    }
+    for n in 0..picks.len() {
+        let own = [t.clone() for t in all[n] if everyone([m.to_u32() for m in 0..all.len() if m != n], { m => !all[m.to_u64()].contains(t) })]
+        if own.is_empty() { continue }
+        part(mut v, "own${picks[n]}", "group") { v =>
+            v.h3 { v => v.text("Only ${s.short_name(picks[n])}") }
+            said_traits(mut v, own)
+        }
+    }
+    let straight: Vec<(u32, u32, map.Link)> = []
+    for x in 0..picks.len() { for y in x + 1..picks.len() { for l in map.joined(c.atlas, picks[x], picks[y]) { straight.push((picks[x], picks[y], l)) } } }
+    let between = map.between(c.atlas, picks)
+    v.div(key: "between", class: "group") { v =>
+        v.h3 { v => v.text("Between them") }
+        for (x, y, l) in straight { v.p(class: if l.kind == map.ALIKE { "guess" } else { "fact" }) { v => v.text(link_said(s, x, y, l)) } }
+        if between.is_empty() && straight.is_empty() { v.p { v => v.text("Nothing listed here lies between them.") } }
+        v.ul(class: "links") { v => for at in 0..std.num.min(between.len(), 10) { item(mut v, "b${between[at]}") { v => choice(s, between[at], s.why_between(between[at]), mut v) } } }
+    }
+    v.label(key: "address", class: "group address") { v =>
+        v.span { v => v.text("Address") }
+        v.el("input", key: "address-text", id: "address") { v =>
+            v.attr("type", "text")
+            v.attr("readonly", "")
+            v.value("$ADDRESS${s.address_now()}")
+        }
+    }
+}
+/// Where the page lives.
+pub const ADDRESS: str = "https://hortonsoftware.github.io/blood-projects/"
+
+priv fn said_traits(mut v: web.View<Msg>, all: Vec<(u8, str)>) {
+    for (kind, title) in [(0u8, "type"), (1, "packages"), (2, "words")] {
+        let some = [t.1.clone() for t in all if t.0 == kind]
+        if some.is_empty() { continue }
+        v.p(class: "traits") { v =>
+            v.span { v => v.text(title) }
+            v.text(std.text.join([some[i].clone() for i in 0..std.num.min(some.len(), 14)], ", "))
+        }
+    }
+}
+priv fn link_said(s: State, x: u32, y: u32, l: map.Link) -> str {
+    let (one, two) = (s.short_name(if l.kind == map.USES { l.a } else { x }), s.short_name(if l.kind == map.USES { l.b } else { y }))
+    match l.kind {
+        map.USES => "$one uses $two"
+        map.OWNER => "$one and $two have the same owner"
+        map.PACKAGES => "$one and $two share packages"
+        _ => "$one and $two may be about the same thing: ${std.text.join(s.chart.scene.atlas.reasons(l), ", ")}"
+    }
+}
+/// The words that join it to those picked, or what kind of link does.
+priv fn State.why_between(s: State, i: u32) -> str {
+    let out: Vec<str> = []
+    for p in s.chart.scene.picks {
+        for l in map.joined(s.chart.scene.atlas, i, p) {
+            let words = s.chart.scene.atlas.reasons(l)
+            if l.kind != map.ALIKE { words.push(match l.kind { map.USES => "uses", map.OWNER => "same owner", _ => "packages" }) }
+            for w in words { if !out.contains(w) { out.push(w.clone()) } }
+        }
+    }
+    std.text.join(out, ", ")
+}

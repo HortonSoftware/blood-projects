@@ -1,0 +1,422 @@
+//! What is looked at and what is picked, and how both change: fingers, wheel, keys, flights.
+//! Lengths on the screen are CSS pixels from the top left of the picture; lengths on the map are its own units.
+namespace map
+
+/// One dot of the picture is so many CSS pixels wide and high.
+pub const DOT: f32 = 2.0
+/// How much nearer than the whole map one can go.
+priv const NEAREST: f32 = 44.0
+priv const FLIGHT: f32 = 0.55
+/// Of a glide, in pixels a second; it goes on for about a fifth of that.
+priv const FASTEST: f32 = 1300.0
+/// A finger that moved less than this has pressed, not dragged.
+priv const STEADY: f32 = 7.0
+/// Two presses within this many seconds, and pixels, are a double one.
+priv const DOUBLE: f32 = 0.32
+
+/// The middle of the picture on the map, and how many pixels a unit is long.
+@derive(Copy)
+pub struct Camera { pub x: f32 = 0.0, pub y: f32 = 0.0, pub zoom: f32 = 1.0 }
+
+@derive(Copy)
+priv struct Flight { from: Camera, to: Camera, gone: f32 }
+@derive(Copy)
+priv struct Area { left: f32 = 0.0, top: f32 = 0.0, wide: f32 = 1.0, high: f32 = 1.0 }
+@derive(Copy)
+priv struct Spot { x: f32, y: f32 }
+
+/// How a project looks now.
+pub const PLAIN: u8 = 0
+/// Joined to what is picked, by a guess or by a fact.
+pub const GUESSED: u8 = 1
+pub const JOINED: u8 = 2
+pub const PICKED: u8 = 3
+
+pub struct Scene {
+    pub atlas: Atlas = Atlas {}
+    pub stars: Vec<u32> = []
+    /// "owner/name" is not needed here, only how many letters its name takes.
+    priv letters: Vec<u8> = []
+    /// Most stars first.
+    priv order: Vec<u32> = []
+    /// 0 to 4: under 10 stars, 10, 100, 1,000, 10,000 and more.
+    priv size: Vec<u8> = []
+    /// What the filters let through.
+    pub shown: Vec<bool> = []
+    pub cam: Camera = Camera {}
+    pub wide: f32 = 0.0
+    pub high: f32 = 0.0
+    /// No flights and no gliding: for people who want no motion.
+    pub still: bool = false
+    priv flight: Option<Flight> = .None
+    priv fingers: Vec<Spot> = []
+    priv begun: Spot = Spot { x: 0.0, y: 0.0 }
+    priv strayed: bool = false
+    /// How it stood when the first finger came.
+    priv before: Camera = Camera {}
+    /// Pixels in a second; and pixels since the last step.
+    priv speed: Spot = Spot { x: 0.0, y: 0.0 }
+    priv pulled: Spot = Spot { x: 0.0, y: 0.0 }
+    /// Seconds since the last press, and where it was; past DOUBLE there is none.
+    priv since: f32 = 9.0
+    priv last: Spot = Spot { x: 0.0, y: 0.0 }
+    pub focus: Option<u32> = .None
+    pub picks: Vec<u32> = []
+    pub hover: Option<u32> = .None
+    pub gap: Option<u32> = .None
+    /// PLAIN to PICKED for each project; and the links that stand out.
+    priv lit: Vec<u8> = []
+    priv bright: Vec<u32> = []
+    priv any_lit: bool = false
+    priv bodies: Bodies = Bodies {}
+    priv full: Vec<f32> = []
+    /// The bodies of the whole map, whatever the filters leave out.
+    priv ground: Bodies = Bodies {}
+    /// Where the regions are: left, top, width and height. What belongs to none lies around them, and is not needed to see the whole.
+    priv heart: Area = Area {}
+    /// How far out the outermost project is, when the edge of that oval is 1.
+    priv reach: f32 = 1.0
+    priv shelves: Vec<Shelf> = []
+    priv buckets: Buckets = Buckets {}
+    pub names: Vec<Name> = []
+    priv inks: Vec<u8> = []
+}
+
+/// A map of nothing, until there is one.
+pub fn nothing() -> Scene { Scene {} }
+
+/// A map that is ready to be drawn once it has a size. `stars` and `letters` are for the same projects, in the same order.
+pub fn new(move atlas: Atlas, move stars: Vec<u32>, move letters: Vec<u8>) -> Scene {
+    let n = atlas.len()
+    let stars = move stars
+    let letters = move letters
+    while stars.len() < n { stars.push(0) }
+    while letters.len() < n { letters.push(8) }
+    let order: Vec<u32> = [i.to_u32() for i in 0..n]
+    order.sort_by_key { i => u32.MAX - stars[i.to_u64()] }
+    let s = Scene { atlas: move atlas, stars: move stars, letters: move letters, order: move order }
+    s.size = [if x >= 10_000 { 4 } else if x >= 1000 { 3 } else if x >= 100 { 2 } else if x >= 10 { 1 } else { 0 } for x in s.stars]
+    s.lit = Vec.filled(n, PLAIN)
+    s.buckets = sorted_into(s.atlas)
+    let all: Vec<bool> = Vec.filled(n, true)
+    s.bodies = bodies(s.atlas, all, [])
+    s.full = s.bodies.tops.clone()
+    s.ground = s.bodies.clone()
+    // The middle of a crooked body, or of one in two parts, may lie in another: its name then stands where it is thickest.
+    for r in 0..s.atlas.regions.len() {
+        let it = s.atlas.regions[r]
+        if it.level != 0 || whose(s.ground, it.x, it.y) == r.to_u32() || s.bodies.tops[r] <= 0.0 { continue }
+        let (x, y) = heart_of(s.ground, r.to_u32())
+        s.atlas.regions[r].x = x
+        s.atlas.regions[r].y = y
+    }
+    s.heart = heart(s.atlas)
+    for i in 0..n { s.reach = std.f32.max(s.reach, s.out_at(s.atlas.xs[i], s.atlas.ys[i])) }
+    s.shown = all
+    s.cam = Camera { zoom: 0.0 }
+    s
+}
+priv fn Scene.out_at(s: Scene, x: f32, y: f32) -> f32 {
+    std.f32.hypot((x - s.heart.left) / s.heart.wide * 2.0 - 1.0, (y - s.heart.top) / s.heart.high * 2.0 - 1.0)
+}
+priv fn heart(a: Atlas) -> Area {
+    let (left, top, right, low) = (a.wide, a.high, 0.0f32, 0.0f32)
+    for i in 0..a.len() {
+        if a.home[i] == NOBODY { continue }
+        left = std.f32.min(left, a.xs[i])
+        right = std.f32.max(right, a.xs[i])
+        top = std.f32.min(top, a.ys[i])
+        low = std.f32.max(low, a.ys[i])
+    }
+    if right <= left || low <= top { return Area { wide: a.wide, high: a.high } }
+    let room = (right - left) * 0.05
+    // A map that is nearly a line is given some height, or it could not be moved up and down.
+    let flat = std.f32.max(0.0, (right - left) * 0.4 - (low - top)) / 2.0
+    top -= flat
+    low += flat
+    Area { left: left - room, top: top - room, wide: right - left + room * 2.0, high: low - top + room * 2.0 }
+}
+
+/// Says which projects the filters let through.
+pub fn show(mut s: Scene, move shown: Vec<bool>) {
+    if shown.len() != s.atlas.len() || shown == s.shown { return }
+    s.shown = move shown
+    s.bodies = bodies(s.atlas, s.shown, s.full)
+    s.shelves = []
+    if s.hover is .Some(i) && !s.shown[i.to_u64()] { s.hover = .None }
+}
+
+/// The size of the picture. The first one shows the whole map; later ones keep the middle where it was.
+pub fn resize(mut s: Scene, wide: f32, high: f32) {
+    if wide == s.wide && high == s.high { return }
+    let fresh = s.wide == 0.0 || s.cam.zoom == 0.0
+    let near = s.near()
+    s.wide = wide
+    s.high = high
+    s.shelves = []
+    if fresh { s.cam = s.whole() } else { s.cam = s.held(Camera { zoom: near * s.least(), ..s.cam }) }
+}
+
+/// The zoom at which the whole map is in the picture; and how many times nearer it is now.
+fn Scene.least(s: Scene) -> f32 { std.f32.max(0.0001, std.f32.min(s.wide / s.heart.wide, s.high / s.heart.high)) }
+pub fn Scene.near(s: Scene) -> f32 { if s.wide == 0.0 { 1.0 } else { s.cam.zoom / s.least() } }
+priv fn Scene.whole(s: Scene) -> Camera { Camera { x: s.heart.left + s.heart.wide / 2.0, y: s.heart.top + s.heart.high / 2.0, zoom: s.least() } }
+priv fn Scene.held(s: Scene, c: Camera) -> Camera {
+    let least = s.least()
+    let zoom = std.f32.clamp(c.zoom, least * 0.8, least * NEAREST)
+    // The map cannot be pushed out of the picture: the middle stays over it, more so the farther away.
+    let near = zoom / least
+    let most = s.reach * std.f32.max(0.0, 1.0 - 0.3 / (near * std.f32.sqrt(near)))
+    let out = s.out_at(c.x, c.y)
+    if out <= most { return Camera { x: c.x, y: c.y, zoom } }
+    let (mx, my) = (s.heart.left + s.heart.wide / 2.0, s.heart.top + s.heart.high / 2.0)
+    Camera { x: mx + (c.x - mx) * most / out, y: my + (c.y - my) * most / out, zoom }
+}
+
+/// Where a place of the picture is on the map.
+pub fn Scene.under(s: Scene, x: f32, y: f32) -> (f32, f32) { (s.cam.x + (x - s.wide / 2.0) / s.cam.zoom, s.cam.y + (y - s.high / 2.0) / s.cam.zoom) }
+/// And back.
+pub fn Scene.seen(s: Scene, i: u32) -> (f32, f32) {
+    ((s.atlas.xs[i.to_u64()] - s.cam.x) * s.cam.zoom + s.wide / 2.0, (s.atlas.ys[i.to_u64()] - s.cam.y) * s.cam.zoom + s.high / 2.0)
+}
+
+priv fn zoomed(s: Scene, c: Camera, by: f32, x: f32, y: f32) -> Camera {
+    let to = s.held(Camera { zoom: c.zoom * by, ..c })
+    // What is under the pointer stays there.
+    let (dx, dy) = (x - s.wide / 2.0, y - s.high / 2.0)
+    s.held(Camera { x: c.x + dx / c.zoom - dx / to.zoom, y: c.y + dy / c.zoom - dy / to.zoom, zoom: to.zoom })
+}
+
+/// Zooms at once, around a place of the picture: for a wheel, which has its own smoothness.
+pub fn zoom_at(mut s: Scene, by: f32, x: f32, y: f32) {
+    s.flight = .None
+    s.stop()
+    s.cam = zoomed(s, s.cam, by, x, y)
+}
+/// Zooms around a place in a short flight: for a button or a double press.
+pub fn zoom_to(mut s: Scene, by: f32, x: f32, y: f32) {
+    let from = if s.flight is .Some(f) { f.to } else { s.cam }
+    s.fly(zoomed(s, from, by, x, y))
+}
+pub fn zoom_middle(mut s: Scene, by: f32) { zoom_to(mut s, by, s.wide / 2.0, s.high / 2.0) }
+/// Moves the picture by a share of its size: for keys.
+pub fn nudge(mut s: Scene, x: f32, y: f32) {
+    let from = if s.flight is .Some(f) { f.to } else { s.cam }
+    s.fly(Camera { x: from.x + x * s.wide / from.zoom, y: from.y + y * s.high / from.zoom, zoom: from.zoom })
+}
+pub fn see_whole(mut s: Scene) { s.fly(s.whole()) }
+/// Flies to a project, near enough to read the names around it.
+pub fn see_project(mut s: Scene, i: u32) {
+    if i.to_u64() >= s.atlas.len() { return }
+    let all: Vec<u32> = [i]
+    // The six of its neighbours that are nearest.
+    let near: Vec<u32> = []
+    for l in s.atlas.links_of(i) {
+        let o = s.atlas.links[l.to_u64()].other(i)
+        if s.shown[o.to_u64()] && !near.contains(o) { near.push(o) }
+    }
+    let (x, y) = (s.atlas.xs[i.to_u64()], s.atlas.ys[i.to_u64()])
+    near.sort_by_key { o => std.f32.hypot(s.atlas.xs[o.to_u64()] - x, s.atlas.ys[o.to_u64()] - y).to_u64() }
+    for at in 0..std.num.min(near.len(), 6) { all.push(near[at]) }
+    s.see(all, 3.0, 9.0, .Some(i))
+}
+pub fn see_all(mut s: Scene, all: Vec<u32>) { s.see(all, 1.0, 12.0, .None) }
+pub fn see_region(mut s: Scene, r: u32) {
+    if r.to_u64() >= s.atlas.regions.len() { return }
+    let to = s.atlas.regions[r.to_u64()]
+    s.fly(Camera { x: to.x, y: to.y, zoom: s.least() * (if to.level == 0 { 3.4 } else { 7.0 }) })
+}
+pub fn see_gap(mut s: Scene, g: u32) {
+    if g.to_u64() >= s.atlas.gaps.len() { return }
+    let (p, q) = (s.atlas.gaps[g.to_u64()].a.to_u64(), s.atlas.gaps[g.to_u64()].b.to_u64())
+    let (ax, ay, bx, by) = (s.atlas.regions[p].x, s.atlas.regions[p].y, s.atlas.regions[q].x, s.atlas.regions[q].y)
+    let room = std.f32.max(std.f32.abs(ax - bx) / s.wide, std.f32.abs(ay - by) / s.high)
+    let zoom = std.f32.clamp(0.42 / std.f32.max(room, 0.0001), s.least(), s.least() * 4.0)
+    s.fly(Camera { x: (ax + bx) / 2.0, y: (ay + by) / 2.0, zoom })
+}
+
+/// Flies to where all of these are in the picture, between two degrees of nearness, with `mid` in the middle when there is one.
+priv fn Scene.see(mut s: Scene, all: Vec<u32>, least: f32, most: f32, mid: Option<u32>) {
+    if all.is_empty() || s.wide == 0.0 { return }
+    let first = all[0].to_u64()
+    let (left, right, top, low) = (s.atlas.xs[first], s.atlas.xs[first], s.atlas.ys[first], s.atlas.ys[first])
+    for i in all {
+        let (x, y) = (s.atlas.xs[i.to_u64()], s.atlas.ys[i.to_u64()])
+        left = std.f32.min(left, x)
+        right = std.f32.max(right, x)
+        top = std.f32.min(top, y)
+        low = std.f32.max(low, y)
+    }
+    let (x, y) = if mid is .Some(i) { (s.atlas.xs[i.to_u64()], s.atlas.ys[i.to_u64()]) } else { ((left + right) / 2.0, (top + low) / 2.0) }
+    let across = std.f32.max(1.0, 2.0 * std.f32.max(right - x, x - left))
+    let down = std.f32.max(1.0, 2.0 * std.f32.max(low - y, y - top))
+    let zoom = std.f32.min(s.wide * 0.66 / across, s.high * 0.74 / down)
+    s.fly(Camera { x, y, zoom: std.f32.clamp(zoom, s.least() * least, s.least() * most) })
+}
+
+priv fn Scene.fly(mut s: Scene, to: Camera) {
+    if s.wide == 0.0 { return }
+    s.stop()
+    let to = s.held(to)
+    if s.still {
+        s.cam = to
+        s.flight = .None
+    } else { s.flight = .Some(Flight { from: s.cam, to, gone: 0.0 }) }
+}
+priv fn Scene.stop(mut s: Scene) {
+    s.speed = Spot { x: 0.0, y: 0.0 }
+    s.pulled = Spot { x: 0.0, y: 0.0 }
+}
+
+/// A finger or the mouse button goes down.
+pub fn down(mut s: Scene, x: f32, y: f32) {
+    if s.fingers.len() >= 2 { return }
+    if s.fingers.is_empty() {
+        s.begun = Spot { x, y }
+        s.strayed = false
+        s.before = s.cam
+    } else { s.strayed = true }
+    s.fingers.push(Spot { x, y })
+    s.flight = .None
+    s.stop()
+}
+pub fn Scene.held_down(s: Scene) -> bool { !s.fingers.is_empty() }
+/// Whether what is down now drags the map.
+pub fn Scene.dragging(s: Scene) -> bool { !s.fingers.is_empty() && s.strayed }
+
+/// It moves. The browser does not say which finger did: it is the one that was nearer.
+pub fn moved(mut s: Scene, x: f32, y: f32) {
+    if s.fingers.is_empty() { return }
+    let at: u64 = if s.fingers.len() == 2 && apart(s.fingers[1], x, y) < apart(s.fingers[0], x, y) { 1 } else { 0 }
+    let was = s.fingers[at]
+    if !s.strayed {
+        if apart(s.begun, x, y) < STEADY { return }
+        s.strayed = true
+    }
+    s.fingers[at] = Spot { x, y }
+    if s.fingers.len() == 1 {
+        let (dx, dy) = (x - was.x, y - was.y)
+        s.cam = s.held(Camera { x: s.cam.x - dx / s.cam.zoom, y: s.cam.y - dy / s.cam.zoom, zoom: s.cam.zoom })
+        s.pulled = Spot { x: s.pulled.x + dx, y: s.pulled.y + dy }
+        return
+    }
+    let other = s.fingers[1 - at]
+    let before = std.f32.max(8.0, apart(was, other.x, other.y))
+    let after = std.f32.max(8.0, apart(s.fingers[at], other.x, other.y))
+    let (mx, my) = ((was.x + other.x) / 2.0, (was.y + other.y) / 2.0)
+    s.cam = zoomed(s, s.cam, after / before, mx, my)
+    s.cam = s.held(Camera { x: s.cam.x - (x - was.x) / 2.0 / s.cam.zoom, y: s.cam.y - (y - was.y) / 2.0 / s.cam.zoom, zoom: s.cam.zoom })
+}
+priv fn apart(a: Spot, x: f32, y: f32) -> f32 { std.f32.hypot(a.x - x, a.y - y) }
+
+@derive(Copy, Eq)
+pub enum Press { Nothing, Once, Twice }
+
+/// It goes up: a press if it did not move, or else the map glides on.
+pub fn up(mut s: Scene, x: f32, y: f32) -> Press {
+    if s.fingers.is_empty() { return .Nothing }
+    if s.fingers.len() == 2 {
+        s.fingers = [s.fingers[if apart(s.fingers[1], x, y) < apart(s.fingers[0], x, y) { 0 } else { 1 }]]
+        s.stop()
+        return .Nothing
+    }
+    s.fingers = []
+    if s.strayed {
+        if s.still { s.stop() }
+        // A little glide, not a throw across the map.
+        let fast = std.f32.hypot(s.speed.x, s.speed.y)
+        if fast > FASTEST { s.speed = Spot { x: s.speed.x * FASTEST / fast, y: s.speed.y * FASTEST / fast } }
+        return .Nothing
+    }
+    let twice = s.since < DOUBLE && apart(s.last, x, y) < 24.0
+    s.since = if twice { 9.0 } else { 0.0 }
+    s.last = Spot { x, y }
+    if twice { .Twice } else { .Once }
+}
+/// The browser took the finger for itself, to scroll the page: the little that the map had moved by then is taken back.
+pub fn let_go(mut s: Scene) {
+    if s.fingers.len() == 1 { s.cam = s.before }
+    s.fingers = []
+    s.stop()
+}
+
+/// Moves on by so many seconds. True while there is something to wait for: false means that no more pictures are needed.
+pub fn step(mut s: Scene, seconds: f32) -> bool {
+    if s.since < DOUBLE { s.since += seconds }
+    if !s.fingers.is_empty() {
+        // Half from now, half from before: a finger that has come to rest leaves the map at rest.
+        let per = 0.5 / std.f32.max(0.004, seconds)
+        s.speed = Spot { x: s.speed.x * 0.5 + s.pulled.x * per, y: s.speed.y * 0.5 + s.pulled.y * per }
+        s.pulled = Spot { x: 0.0, y: 0.0 }
+        return true
+    }
+    if s.flight is .Some(f) {
+        let gone = f.gone + seconds / FLIGHT
+        if gone >= 1.0 {
+            s.cam = f.to
+            s.flight = .None
+            return s.since < DOUBLE
+        }
+        let t = if gone < 0.5 { 4.0 * gone * gone * gone } else { 1.0 - std.f32.pow(2.0 - 2.0 * gone, 3.0) / 2.0 }
+        let zoom = std.f32.exp(std.f32.lerp(std.f32.ln(f.from.zoom), std.f32.ln(f.to.zoom), t))
+        // Going nearer the way is made while still far away, so that the ground passes evenly.
+        let share = if std.f32.abs(f.to.zoom - f.from.zoom) < 0.001 * f.to.zoom { t } else { (1.0 / f.from.zoom - 1.0 / zoom) / (1.0 / f.from.zoom - 1.0 / f.to.zoom) }
+        s.cam = Camera { x: std.f32.lerp(f.from.x, f.to.x, share), y: std.f32.lerp(f.from.y, f.to.y, share), zoom }
+        s.flight = .Some(Flight { gone, ..f })
+        return true
+    }
+    if std.f32.hypot(s.speed.x, s.speed.y) > 14.0 {
+        s.cam = s.held(Camera { x: s.cam.x - s.speed.x * seconds / s.cam.zoom, y: s.cam.y - s.speed.y * seconds / s.cam.zoom, zoom: s.cam.zoom })
+        let less = std.f32.exp(-5.5 * seconds)
+        s.speed = Spot { x: s.speed.x * less, y: s.speed.y * less }
+        return true
+    }
+    s.stop()
+    s.since < DOUBLE
+}
+/// Whether the next step moves the picture.
+pub fn Scene.moves(s: Scene) -> bool { s.flight is .Some(_) || (s.fingers.is_empty() && std.f32.hypot(s.speed.x, s.speed.y) > 14.0) }
+
+/// What stands out follows from what is picked: one project, several, or two regions with a gap.
+pub fn pick(mut s: Scene, focus: Option<u32>, move picks: Vec<u32>, gap: Option<u32>) {
+    let n = s.atlas.len()
+    s.focus = focus
+    s.picks = move picks
+    s.gap = gap
+    s.lit = Vec.filled(n, PLAIN)
+    s.bright = []
+    let roots = s.picks.clone()
+    if roots.is_empty() && focus is .Some(i) { roots.push(i) }
+    s.any_lit = !roots.is_empty() || gap is .Some(_)
+    let between = if s.picks.len() > 1 { between(s.atlas, s.picks) } else { [] }
+    for i in between { s.lit[i.to_u64()] = JOINED }
+    for i in roots {
+        for at in s.atlas.links_of(i) {
+            let l = s.atlas.links[at.to_u64()]
+            let o = l.other(i)
+            // With several picked only what lies between them counts, or the picture is full of everybody's neighbours.
+            if s.picks.len() > 1 && !between.contains(o) && !roots.contains(o) { continue }
+            s.bright.push(at)
+            let light = if l.kind == ALIKE { GUESSED } else { JOINED }
+            s.lit[o.to_u64()] = std.num.max(s.lit[o.to_u64()], light)
+        }
+    }
+    if s.picks.len() > 1 {
+        for i in between {
+            for at in s.atlas.links_of(i) {
+                let l = s.atlas.links[at.to_u64()]
+                if between.contains(l.other(i)) && !s.bright.contains(at) { s.bright.push(at) }
+            }
+        }
+    }
+    for i in roots { s.lit[i.to_u64()] = PICKED }
+    if gap is .Some(g) && g.to_u64() < s.atlas.gaps.len() {
+        let it = s.atlas.gaps[g.to_u64()]
+        for i in 0..n {
+            let r = s.atlas.big(i.to_u32())
+            let own = s.atlas.home[i]
+            if r == it.a || r == it.b || own == it.a || own == it.b { s.lit[i] = GUESSED }
+        }
+        for i in it.near { s.lit[i.to_u64()] = JOINED }
+    }
+}

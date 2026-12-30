@@ -1,0 +1,367 @@
+//! The picture of the map: one ink for each dot, row by row. Regions are bodies of red behind the projects, their tone turned into ink by a screen of thresholds.
+namespace map
+
+pub const GROUND: u8 = 0
+pub const DEEP: u8 = 1
+pub const DARK: u8 = 2
+pub const DIM: u8 = 3
+pub const RED: u8 = 4
+pub const HOT: u8 = 5
+pub const WHITE: u8 = 6
+pub const GREY: u8 = 7
+pub const FAINT: u8 = 8
+/// Red, green, blue and how solid, for each ink.
+pub const INKS: [[u8; 4]; 9] = [
+    [0, 0, 0, 0], [0x2c, 0x0c, 0x13, 255], [0x55, 0x10, 0x1d, 255], [0x8c, 0x18, 0x2a, 255], [0xdc, 0x1f, 0x3b, 255]
+    [0xff, 0x40, 0x59, 255], [0xf2, 0xf2, 0xf2, 255], [0x8e, 0x8c, 0x8a, 255], [0x4a, 0x47, 0x46, 255]
+]
+
+/// No picture has more dots than this; a larger one stays empty.
+priv const MOST: u64 = 4_000_000
+
+/// Eight by eight thresholds, 0 to 63.
+priv const SCREEN: [u8; 64] = [
+    0, 32, 8, 40, 2, 34, 10, 42, 48, 16, 56, 24, 50, 18, 58, 26, 12, 44, 4, 36, 14, 46, 6, 38, 60, 28, 52, 20, 62, 30, 54, 22
+    3, 35, 11, 43, 1, 33, 9, 41, 51, 19, 59, 27, 49, 17, 57, 25, 15, 47, 7, 39, 13, 45, 5, 37, 63, 31, 55, 23, 61, 29, 53, 21
+]
+
+/// How crowded the map is, in a grid of squares: each big region is a body of its own, and between two that touch it falls to nothing.
+priv struct Bodies { across: u64 = 0, down: u64 = 0, side: f32 = 1.0, tone: Vec<f32> = [], tops: Vec<f32> = [], owner: Vec<u32> = [] }
+priv fn Bodies.cell(b: Bodies, x: f32, y: f32) -> u64 {
+    let (cx, cy) = (std.f32.clamp(x / b.side + 1.0, 0.0, b.across.to_f32() - 1.0).to_u64(), std.f32.clamp(y / b.side + 1.0, 0.0, b.down.to_f32() - 1.0).to_u64())
+    cy * b.across + cx
+}
+/// Whose body is at a place, if there is one.
+fn whose(b: Bodies, x: f32, y: f32) -> u32 {
+    let c = b.cell(x, y)
+    if c < b.tone.len() && b.tone[c] > EDGE { b.owner[c] } else { NOBODY }
+}
+/// The thickest place of a body.
+fn heart_of(b: Bodies, r: u32) -> (f32, f32) {
+    let best: u64 = 0
+    let most: f32 = 0.0
+    for c in 0..b.tone.len() {
+        if b.owner[c] == r && b.tone[c] > most {
+            most = b.tone[c]
+            best = c
+        }
+    }
+    (((best % b.across).to_f32() - 0.5) * b.side, ((best / b.across).to_f32() - 0.5) * b.side)
+}
+
+/// `full` are the tops of the whole map: a few projects that are left do not look like a crowd.
+priv fn bodies(a: Atlas, shown: Vec<bool>, full: Vec<f32>) -> Bodies {
+    let side = std.f32.max(1.0, a.wide / 250.0)
+    let b = Bodies { across: (a.wide / side).to_u64() + 3, down: (a.high / side).to_u64() + 3, side }
+    let n = b.across * b.down
+    let members: Vec<Vec<u32>> = [[] for r in a.regions]
+    for i in 0..a.len() {
+        let r = a.big(i.to_u32())
+        if shown[i] && r != NOBODY { members[r.to_u64()].push(i.to_u32()) }
+    }
+    let first: Vec<f32> = Vec.filled(n, 0.0)
+    let second: Vec<f32> = Vec.filled(n, 0.0)
+    b.tops = Vec.filled(a.regions.len(), 0.0)
+    b.owner = Vec.filled(n, NOBODY)
+    let one: Vec<f32> = Vec.filled(n, 0.0)
+    for r in 0..members.len() {
+        if members[r].is_empty() { continue }
+        for x in mut one { x = 0.0 }
+        for i in members[r] {
+            let p = i.to_u64()
+            let (x, y) = (std.num.min((a.xs[p] / side).to_u64() + 1, b.across - 1), std.num.min((a.ys[p] / side).to_u64() + 1, b.down - 1))
+            one[y * b.across + x] += 1.0
+        }
+        for _ in 0..3u64 {
+            soften(mut one, b.across, b.down, 1, b.across, 2)
+            soften(mut one, b.down, b.across, b.across, 1, 2)
+        }
+        let top: f32 = 0.0
+        for x in one { top = std.f32.max(top, x) }
+        b.tops[r] = top
+        let most = std.f32.max(top, if r < full.len() { full[r] * 0.35 } else { 0.0 })
+        for c in 0..n {
+            if one[c] <= 0.0 { continue }
+            let t = std.f32.sqrt(one[c] / most)
+            if t > first[c] {
+                second[c] = first[c]
+                first[c] = t
+                b.owner[c] = r.to_u32()
+            } else if t > second[c] { second[c] = t }
+        }
+    }
+    b.tone = [if first[c] <= 0.0 { 0.0 } else { first[c] * std.f32.clamp((first[c] - second[c]) / (first[c] + second[c]) * 3.2, 0.0, 1.0) } for c in 0..n]
+    b
+}
+/// Each place becomes the middle of those up to `far` steps from it, along lines of `long`.
+priv fn soften(mut all: Vec<f32>, long: u64, lines: u64, step: u64, next: u64, far: u64) {
+    let line: Vec<f32> = Vec.filled(long, 0.0)
+    let part = 1.0 / (far * 2 + 1).to_f32()
+    for l in 0..lines {
+        for i in 0..long { line[i] = all[l * next + i * step] }
+        let sum: f32 = 0.0
+        for i in 0..std.num.min(far, long) { sum += line[i] }
+        for i in 0..long {
+            if i + far < long { sum += line[i + far] }
+            if i > far { sum -= line[i - far - 1] }
+            all[l * next + i * step] = std.f32.max(0.0, sum * part)
+        }
+    }
+}
+
+/// The picture being made, and which dot of the endless map its first one is.
+priv struct Sheet { wide: i64, high: i64, left: i64, top: i64, scale: f32, inks: Vec<u8> }
+@inline(always)
+priv fn Sheet.put(mut p: Sheet, x: i64, y: i64, ink: u8) { if x >= 0 && y >= 0 && x < p.wide && y < p.high { p.inks[(y * p.wide + x).to_u64()] = ink } }
+
+priv fn Scene.scale(s: Scene) -> f32 { s.cam.zoom / DOT }
+priv fn Scene.first(s: Scene) -> (i64, i64) {
+    let k = s.scale()
+    (std.f32.floor(s.cam.x * k - s.wide / DOT / 2.0).to_i64(), std.f32.floor(s.cam.y * k - s.high / DOT / 2.0).to_i64())
+}
+/// The middle of the dot that a place on the map falls on, in pixels: names keep to the same grid as the dots.
+fn Scene.dot_of(s: Scene, x: f32, y: f32) -> (f32, f32) {
+    let (left, top) = s.first()
+    let k = s.scale()
+    (((std.f32.floor(x * k).to_i64() - left).to_f32() + 0.5) * DOT, ((std.f32.floor(y * k).to_i64() - top).to_f32() + 0.5) * DOT)
+}
+
+/// Whether a project has a dot of its own at this degree of nearness. The small ones come in one after the other.
+fn Scene.drawn(s: Scene, i: u64, near: f32) -> bool {
+    if s.lit[i] != PLAIN { return s.shown[i] || s.lit[i] == PICKED }
+    if !s.shown[i] { return false }
+    let from: f32 = match s.size[i] { 0 => 2.0, 1 => 1.2, _ => return true }
+    if near >= from * 2.4 { return true }
+    let turn = ((i.to_u32().wrapping_mul(2_654_435_769) >> 24).to_f32()) / 256.0
+    near > from * (1.0 + 1.4 * turn)
+}
+priv const WIDE: [f32; 5] = [1.0, 1.5, 2.3, 3.6, 5.4]
+/// How many dots of the picture a project is wide.
+fn Scene.dots_wide(s: Scene, i: u64, near: f32) -> i64 {
+    let grown = std.f32.clamp(std.f32.sqrt(near) * 0.74, 0.8, 4.0)
+    std.num.max(1, std.f32.round(WIDE[s.size[i].to_u64()] * grown).to_i64())
+}
+
+pub fn Scene.dots(s: Scene) -> (u32, u32) { (std.f32.ceil(s.wide / DOT).to_u32(), std.f32.ceil(s.high / DOT).to_u32()) }
+
+/// Draws the map as it is now: `out` becomes four bytes for each dot, and `names` says which names go over it.
+pub fn draw(mut s: Scene, mut out: Vec<u8>) {
+    let (w, h) = s.dots()
+    let all = w.to_u64() * h.to_u64()
+    out.clear()
+    if all == 0 || all > MOST || s.cam.zoom <= 0.0 { return }
+    let (left, top) = s.first()
+    let p = Sheet { wide: w.to_i64(), high: h.to_i64(), left, top, scale: s.scale(), inks: std.mem.take(mut s.inks) }
+    p.inks.resize_u8(all, GROUND)
+    let near = s.near()
+    s.paint_bodies(mut p, near)
+    s.paint_links(mut p, near)
+    s.paint_dots(mut p, near)
+    frame(mut p)
+    out.reserve(all * 4)
+    for ink in p.inks { for part in INKS[ink.to_u64()] { out.push(part) } }
+    s.inks = move p.inks
+    s.name_all()
+}
+
+/// Where a body ends.
+priv const EDGE: f32 = 0.26
+
+priv fn Scene.paint_bodies(s: Scene, mut p: Sheet, near: f32) {
+    let b = s.bodies
+    // Far away the bodies are the picture. Near they are only the light that the projects are in.
+    let strength = (1.0 - 0.66 * std.f32.smoothstep(1.3, 5.0, near)) * (if s.any_lit { 0.5 } else { 1.0 })
+    let step = 1.0 / (p.scale * b.side)
+    let (most_x, most_y) = ((b.across - 1).to_f32() - 0.001, (b.down - 1).to_f32() - 0.001)
+    let above: Vec<bool> = Vec.filled(p.wide.to_u64(), false)
+    // Where the bodies are small their skins would be most of what one sees.
+    let rim = if strength > 0.5 && !s.narrow() { DIM } else { DARK }
+    for y in 0..p.high {
+        let v = ((y + p.top).to_f32() + 0.5) * step + 0.5
+        let row = (y * p.wide).to_u64()
+        let screen = ((y + p.top) & 7).to_u64() * 8
+        if v < 0.0 || v >= most_y {
+            for x in 0..p.wide.to_u64() { p.inks[row + x] = GROUND }
+            continue
+        }
+        let r = v.to_u64()
+        let down = v - r.to_f32()
+        let (one, two) = (b.tone[r * b.across..(r + 1) * b.across], b.tone[(r + 1) * b.across..(r + 2) * b.across])
+        let before = false
+        let u = (p.left.to_f32() + 0.5) * step + 0.5
+        for x in 0..p.wide.to_u64() {
+            let ink = GROUND
+            let in_it = false
+            if u >= 0.0 && u < most_x {
+                let c = u.to_u64()
+                let part = u - c.to_f32()
+                let upper = one[c] + (one[c + 1] - one[c]) * part
+                let lower = two[c] + (two[c + 1] - two[c]) * part
+                let t = upper + (lower - upper) * down
+                in_it = t > EDGE
+                if in_it {
+                    let tone = (0.1 + (t - EDGE) * 1.25) * strength * 3.6
+                    let k = std.num.min(tone.to_u64(), 3)
+                    let over = (SCREEN[screen + ((x.to_i64() + p.left) & 7).to_u64()].to_f32() + 0.5) / 64.0
+                    ink = (if tone - k.to_f32() > over { k + 1 } else { k }).to_u8()
+                }
+                if in_it != before || in_it != above[x] { ink = rim }
+            }
+            p.inks[row + x] = ink
+            before = in_it
+            above[x] = in_it
+            u += step
+        }
+    }
+}
+
+priv fn Scene.paint_links(s: Scene, mut p: Sheet, near: f32) {
+    if !s.any_lit {
+        // Few, and only those that can be followed with the eye: the short ones, once the projects have room.
+        // A small picture has less room at the same nearness.
+        let near = if s.narrow() { near * 0.5 } else { near }
+        if near < 4.0 { return }
+        let most = 80.0 / p.scale
+        for l in s.atlas.links {
+            if l.kind == OWNER || l.kind == PACKAGES { continue }
+            if l.kind == ALIKE && near < 5.0 { continue }
+            let (a, b) = (l.a.to_u64(), l.b.to_u64())
+            if !s.shown[a] || !s.shown[b] { continue }
+            if std.f32.abs(s.atlas.xs[a] - s.atlas.xs[b]) + std.f32.abs(s.atlas.ys[a] - s.atlas.ys[b]) > most { continue }
+            if l.kind == ALIKE { s.line(mut p, l, DIM, 3, 1) } else { s.line(mut p, l, if near < 8.0 { FAINT } else { GREY }, 1, 1) }
+        }
+        return
+    }
+    for at in s.bright {
+        let l = s.atlas.links[at.to_u64()]
+        if l.kind == ALIKE && s.shown[l.a.to_u64()] && s.shown[l.b.to_u64()] { s.line(mut p, l, HOT, 5, 2) }
+    }
+    for at in s.bright {
+        let l = s.atlas.links[at.to_u64()]
+        if l.kind != ALIKE && s.shown[l.a.to_u64()] && s.shown[l.b.to_u64()] { s.line(mut p, l, WHITE, 1, 1) }
+    }
+}
+
+/// A line from one project to the other: `on` dots of every `of`.
+priv fn Scene.line(s: Scene, mut p: Sheet, l: Link, ink: u8, of: i64, on: i64) {
+    let (a, b) = (l.a.to_u64(), l.b.to_u64())
+    let x0 = s.atlas.xs[a] * p.scale - p.left.to_f32()
+    let y0 = s.atlas.ys[a] * p.scale - p.top.to_f32()
+    let dx = s.atlas.xs[b] * p.scale - p.left.to_f32() - x0
+    let dy = s.atlas.ys[b] * p.scale - p.top.to_f32() - y0
+    // The part of it that is in the picture, from `from` to `to` of 0 to 1.
+    let (from, to) = (0.0f32, 1.0f32)
+    for (at, by, end) in [(x0, dx, p.wide.to_f32()), (y0, dy, p.high.to_f32())] {
+        if by > -0.001 && by < 0.001 {
+            if at < 0.0 || at >= end { return }
+            continue
+        }
+        let (t0, t1) = ((0.0 - at) / by, (end - 0.01 - at) / by)
+        from = std.f32.max(from, std.f32.min(t0, t1))
+        to = std.f32.min(to, std.f32.max(t0, t1))
+    }
+    if from >= to { return }
+    let long = std.f32.max(std.f32.abs(dx), std.f32.abs(dy))
+    if long < 1.0 { return }
+    let (sx, sy) = (dx / long, dy / long)
+    for i in (from * long).to_i64()..=(to * long).to_i64() {
+        if of > 1 && i % of >= on { continue }
+        p.put((x0 + sx * i.to_f32()).to_i64(), (y0 + sy * i.to_f32()).to_i64(), ink)
+    }
+}
+
+priv fn Scene.paint_dots(s: Scene, mut p: Sheet, near: f32) {
+    for at in 0..s.order.len() {
+        // The best known last, so that they lie on top.
+        let i = s.order[s.order.len() - 1 - at].to_u64()
+        if s.lit[i] != PLAIN { continue }
+        let x = std.f32.floor(s.atlas.xs[i] * p.scale).to_i64() - p.left
+        let y = std.f32.floor(s.atlas.ys[i] * p.scale).to_i64() - p.top
+        if x < -12 || y < -12 || x > p.wide + 12 || y > p.high + 12 { continue }
+        if !s.shown[i] {
+            if near > 3.0 && !s.any_lit { p.put(x, y, DEEP) }
+            continue
+        }
+        if !s.drawn(i, near) { continue }
+        let ink = if s.any_lit { DARK } else { match s.size[i] { 0 => if near < 6.0 { DIM } else { RED }, 1 => RED, 2 => HOT, _ => WHITE } }
+        disc(mut p, x, y, s.dots_wide(i, near), ink, !s.any_lit && near > 2.0)
+    }
+    if s.any_lit {
+        for light in [GUESSED, JOINED] {
+            for i in 0..s.lit.len() {
+                if s.lit[i] != light || !s.shown[i] { continue }
+                let (x, y) = s.spot(p, i)
+                let wide = s.dots_wide(i, near)
+                disc(mut p, x, y, if s.gap is .Some(_) && light == GUESSED { wide } else { std.num.max(3, wide) }, if light == JOINED { WHITE } else { HOT }, true)
+            }
+        }
+        for i in s.picks { s.aim(mut p, i.to_u64(), near) }
+        if s.picks.is_empty() && s.focus is .Some(i) { s.aim(mut p, i.to_u64(), near) }
+    }
+    if s.hover is .Some(i) {
+        let (x, y) = s.spot(p, i.to_u64())
+        ring(mut p, x, y, s.dots_wide(i.to_u64(), near) + 5, WHITE)
+    }
+}
+priv fn Scene.spot(s: Scene, p: Sheet, i: u64) -> (i64, i64) { (std.f32.floor(s.atlas.xs[i] * p.scale).to_i64() - p.left, std.f32.floor(s.atlas.ys[i] * p.scale).to_i64() - p.top) }
+
+/// The one that is picked: a white dot in a red ring with four marks, as on a chart.
+priv fn Scene.aim(s: Scene, mut p: Sheet, i: u64, near: f32) {
+    let (x, y) = s.spot(p, i)
+    let wide = std.num.max(3, s.dots_wide(i, near))
+    let out = wide + 8
+    disc(mut p, x, y, out + 2, GROUND, false)
+    ring(mut p, x, y, out, HOT)
+    ring(mut p, x, y, out + 1, HOT)
+    disc(mut p, x, y, wide, WHITE, false)
+    let from = out / 2 - 1
+    for n in from..from + 5 { for (dx, dy) in [(n, 0i64), (-n, 0i64), (0i64, n), (0i64, -n)] { p.put(x + dx, y + dy, HOT) } }
+}
+
+/// A full circle of so many dots; `cut` leaves a line of ground around it.
+priv fn disc(mut p: Sheet, x: i64, y: i64, wide: i64, ink: u8, cut: bool) {
+    if wide <= 1 {
+        p.put(x, y, ink)
+        return
+    }
+    if cut && wide > 2 { disc(mut p, x, y, wide + 2, GROUND, false) }
+    let first = -(wide / 2)
+    let half = wide.to_f32() / 2.0
+    let mid = if wide % 2 == 0 { 0.5f32 } else { 0.0f32 }
+    let far = half * half + 0.2
+    for r in first..first + wide {
+        for c in first..first + wide {
+            let (u, v) = (c.to_f32() + mid, r.to_f32() + mid)
+            if u * u + v * v <= far { p.put(x + c, y + r, ink) }
+        }
+    }
+}
+priv fn ring(mut p: Sheet, x: i64, y: i64, wide: i64, ink: u8) {
+    let half = wide.to_f32() / 2.0
+    let far = wide / 2 + 1
+    for r in -far..=far {
+        for c in -far..=far {
+            let d = std.f32.hypot(c.to_f32(), r.to_f32())
+            if d > half - 0.55 && d <= half + 0.45 { p.put(x + c, y + r, ink) }
+        }
+    }
+}
+
+/// The edges of the picture go out dot by dot.
+priv fn frame(mut p: Sheet) {
+    let deep: i64 = std.num.min(14, std.num.min(p.wide, p.high) / 4)
+    for y in 0..p.high {
+        let from_y = std.num.min(y, p.high - 1 - y)
+        let row = (y * p.wide).to_u64()
+        let screen = ((y + p.top) & 7).to_u64() * 8
+        for x in 0..p.wide {
+            let from = std.num.min(from_y, std.num.min(x, p.wide - 1 - x))
+            if from >= deep {
+                // The middle of the row is whole.
+                x = p.wide - deep - 1
+                continue
+            }
+            if (SCREEN[screen + ((x + p.left) & 7).to_u64()].to_i64() + 1) * deep > from * 64 { p.inks[row + x.to_u64()] = GROUND }
+        }
+    }
+}

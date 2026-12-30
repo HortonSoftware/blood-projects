@@ -23,7 +23,7 @@ priv fn build(dev: bool) needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.s
     copy("site/files", "docs")?
     compile(dev)?
     std.sys.Fs.write("docs/index.html", std.bytes.of_str(page()?))?
-    for f in ["index.html", "page.css", "page.wasm", "js/blood-boot.min.js", "js/blood-net.min.js", "js/blood-canvas2d.min.js"] {
+    for f in ["index.html", "page.css", "map.css", "page.wasm", "js/blood-boot.min.js", "js/blood-net.min.js", "js/blood-canvas2d.min.js"] {
         let bytes = std.sys.Fs.read("docs/$f")?
         std.sys.Stdio.eprintln("${bytes.len()} bytes, ${std.compress.gzip.compress_level(bytes, 9).len()} as gzip: docs/$f")
     }
@@ -66,7 +66,7 @@ priv fn page() -> str needs { std.sys.Fs } fails { std.sys.IoError } {
         icon: "favicon.svg"
         color_scheme: "dark"
         theme_color: "#0a0a0a"
-        styles: [file("page.css")?]
+        styles: [file("page.css")?, file("map.css")?]
         preload_fonts: ["fonts/openmono-kinky-400.woff2", "fonts/openmono-cond-500.woff2", "fonts/anton.woff2"]
         more: [
             web.Head.Tag { kind: "meta", attrs: [("http-equiv", "Content-Security-Policy"), ("content", POLICY)] }

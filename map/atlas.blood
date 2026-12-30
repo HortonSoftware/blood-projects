@@ -1,0 +1,165 @@
+//! What docs/map.json says: where every project lies, the regions, the links between projects and why they are there. Projects are numbers: their places in docs/projects.json.
+namespace map
+
+pub const USES: u8 = 0
+pub const OWNER: u8 = 1
+pub const PACKAGES: u8 = 2
+/// A guess from the words of both; the three above are facts.
+pub const ALIKE: u8 = 3
+/// Links of one kind that a project shows.
+pub const NOBODY: u32 = 4_294_967_295
+
+@derive(Copy)
+pub struct Link {
+    /// For USES: `a` uses `b`.
+    pub a: u32
+    pub b: u32
+    pub kind: u8
+    /// 0 to 100. Facts are 100.
+    pub strength: u8
+    /// Its number among those of its kind.
+    priv nth: u32
+}
+pub fn Link.other(l: Link, i: u32) -> u32 { if l.a == i { l.b } else { l.a } }
+
+pub struct Region {
+    pub name: str = ""
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    pub count: u32 = 0
+    /// 0 for a big one, 1 for one inside a big one, which is `within`.
+    pub level: u8 = 0
+    pub within: u32 = 0
+}
+
+/// Two busy regions with less between them than chance would give.
+pub struct Gap {
+    pub a: u32 = 0
+    pub b: u32 = 0
+    pub have: u32 = 0
+    pub expect: u32 = 0
+    pub near: Vec<u32> = []
+}
+
+pub struct Atlas {
+    pub taken: str = ""
+    pub wide: f32 = 1.0
+    pub high: f32 = 1.0
+    pub xs: Vec<f32> = []
+    pub ys: Vec<f32> = []
+    /// The region of each project, NOBODY for none.
+    pub home: Vec<u32> = []
+    pub regions: Vec<Region> = []
+    pub links: Vec<Link> = []
+    pub terms: Vec<str> = []
+    pub gaps: Vec<Gap> = []
+    priv why: Vec<i32> = []
+    /// The links of project `i` are `ends[starts[i]..starts[i + 1]]`.
+    priv starts: Vec<u32> = []
+    priv ends: Vec<u32> = []
+}
+
+pub fn Atlas.len(a: Atlas) -> u64 { a.xs.len() }
+pub fn Atlas.links_of(a: Atlas, i: u32) -> [u32] from { a } { a.ends[a.starts[i.to_u64()].to_u64()..a.starts[i.to_u64() + 1].to_u64()] }
+
+/// The words that both have, for a link that is a guess.
+pub fn Atlas.reasons(a: Atlas, l: Link) -> Vec<str> {
+    let out: Vec<str> = []
+    if l.kind != ALIKE { return out }
+    for n in 0..3u64 {
+        let at = l.nth.to_u64() * 3 + n
+        if at < a.why.len() && a.why[at] >= 0 && a.why[at].to_u64() < a.terms.len() { out.push(a.terms[a.why[at].to_u64()].clone()) }
+    }
+    out
+}
+
+/// The big region that a project is in.
+pub fn Atlas.big(a: Atlas, i: u32) -> u32 {
+    let r = a.home[i.to_u64()]
+    if r == NOBODY || a.regions[r.to_u64()].level == 0 { r } else { a.regions[r.to_u64()].within }
+}
+
+/// Reads the map. A number that points outside of the map makes all of it bad.
+pub fn read(json: [u8]) -> Atlas fails { std.json.Bad } {
+    let top = std.json.Cursor.new(json)
+    let a = Atlas { taken: top.field("capturedAt")?.as_str()? }
+    let size = top.field("size")?
+    a.wide = std.f32.max(1.0, size.index(0)?.as_i64()?.to_f32())
+    a.high = std.f32.max(1.0, size.index(1)?.as_i64()?.to_f32())
+    a.xs = [n.to_f32() for n in numbers(top.field("x")?)?]
+    a.ys = [n.to_f32() for n in numbers(top.field("y")?)?]
+    let homes = numbers(top.field("r")?)?
+    let n = a.xs.len()
+    if a.ys.len() != n || homes.len() != n { fail std.json.Bad { at: 0, expected: "a map that fits together", found: .Other } }
+    let regions = top.field("regions")?
+    while regions.next_elem()? is .Some(r) {
+        a.regions.push(Region {
+            name: r.field("name")?.as_str()?
+            x: r.field("x")?.as_i64()?.to_f32()
+            y: r.field("y")?.as_i64()?.to_f32()
+            count: r.field("n")?.as_u64()?.to_u32()
+            level: r.field("level")?.as_u64()?.to_u8()
+            within: (r.opt_u64("in")? ?? 0).to_u32()
+        })
+    }
+    let many = a.regions.len()
+    for r in a.regions { if r.level != 0 && r.within >= many { fail std.json.Bad { at: 0, expected: "a map that fits together", found: .Other } } }
+    a.home = [if h < 0 || h.to_u64() >= many { NOBODY } else { h.to_u32() } for h in homes]
+    let links = top.field("links")?
+    for (name, kind) in [("uses", USES), ("owner", OWNER), ("packages", PACKAGES), ("alike", ALIKE)] {
+        let flat = numbers(links.field(name)?)?
+        let step: u64 = if kind == ALIKE { 3 } else { 2 }
+        for i in 0..flat.len() / step {
+            let (p, q) = (flat[i * step], flat[i * step + 1])
+            if p < 0 || q < 0 || p.to_u64() >= n || q.to_u64() >= n { fail std.json.Bad { at: 0, expected: "a map that fits together", found: .Other } }
+            a.links.push(Link {
+                a: p.to_u32(), b: q.to_u32(), kind, nth: i.to_u32()
+                strength: if kind == ALIKE { std.num.clamp(flat[i * step + 2], 0, 100).to_u8() } else { 100 }
+            })
+        }
+    }
+    a.why = [w.to_i32() for w in numbers(top.field("why")?)?]
+    let terms = top.field("terms")?
+    while terms.next_elem()? is .Some(t) { a.terms.push(t.as_str()?) }
+    let gaps = top.field("gaps")?
+    while gaps.next_elem()? is .Some(g) {
+        let gap = Gap {
+            a: g.field("a")?.as_u64()?.to_u32()
+            b: g.field("b")?.as_u64()?.to_u32()
+            have: g.field("have")?.as_u64()?.to_u32()
+            expect: g.field("expect")?.as_u64()?.to_u32()
+        }
+        for i in numbers(g.field("near")?)? { if i >= 0 && i.to_u64() < n { gap.near.push(i.to_u32()) } }
+        if gap.a >= many || gap.b >= many { fail std.json.Bad { at: 0, expected: "a map that fits together", found: .Other } }
+        a.gaps.push(gap)
+    }
+    a.join()
+    a
+}
+
+priv fn numbers(list: std.json.Cursor) -> Vec<i64> fails { std.json.Bad } {
+    let out: Vec<i64> = []
+    let c = list
+    while c.next_elem()? is .Some(n) { out.push(n.as_i64()?) }
+    out
+}
+
+/// Notes the links of every project, the facts first and then the strongest guesses.
+fn Atlas.join(mut a: Atlas) {
+    let n = a.xs.len()
+    a.links.sort_by_key { l => l.kind.to_u32() * 1000 + 100 - l.strength.to_u32() }
+    a.starts = Vec.filled(n + 1, 0)
+    for l in a.links {
+        a.starts[l.a.to_u64() + 1] += 1
+        a.starts[l.b.to_u64() + 1] += 1
+    }
+    for i in 0..n { a.starts[i + 1] += a.starts[i] }
+    let at = a.starts.clone()
+    a.ends = Vec.filled(a.links.len() * 2, 0)
+    for i in 0..a.links.len() {
+        for p in [a.links[i].a.to_u64(), a.links[i].b.to_u64()] {
+            a.ends[at[p].to_u64()] = i.to_u32()
+            at[p] += 1
+        }
+    }
+}

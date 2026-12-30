@@ -1,0 +1,223 @@
+namespace map
+
+/// Two regions with three projects each: 0-1-2 left, 3-4-5 right, 6 alone between them. 2 and 3 both resemble 6.
+priv const SMALL: str = "{\"capturedAt\":\"now\",\"size\":[1000,600],\"x\":[180,200,220,780,800,820,500],\"y\":[300,280,320,300,280,320,300],\"r\":[0,0,2,1,1,1,-1],\"regions\":[{\"name\":\"left\",\"x\":200,\"y\":300,\"n\":3,\"words\":[\"l\"],\"level\":0},{\"name\":\"right\",\"x\":800,\"y\":300,\"n\":3,\"words\":[],\"level\":0},{\"name\":\"left part\",\"x\":210,\"y\":310,\"n\":1,\"words\":[],\"level\":1,\"in\":0}],\"links\":{\"uses\":[0,1],\"owner\":[0,2],\"packages\":[3,4],\"alike\":[2,6,40,3,6,60,0,1,90]},\"why\":[1,-1,-1,0,1,-1,0,-1,-1],\"terms\":[\"apple\",\"pear\"],\"gaps\":[{\"a\":0,\"b\":1,\"have\":0,\"expect\":3,\"near\":[6,99]}]}"
+
+priv fn small() -> Atlas { try { read(std.bytes.of_str(SMALL))? } catch { e => Atlas { taken: "${e.at} ${e.expected}" } } }
+priv fn scene() -> Scene {
+    let s = new(small(), [5, 20_000, 200, 3, 1500, 20, 700], [4, 6, 5, 5, 7, 5, 8])
+    resize(mut s, 1000.0, 600.0)
+    s
+}
+/// Steps until nothing moves any more, and how many pictures that took.
+priv fn settle(mut s: Scene) -> u64 {
+    let n: u64 = 0
+    while step(mut s, 0.016) && n < 1000 { n += 1 }
+    n
+}
+priv fn picture(mut s: Scene) -> Vec<u8> {
+    let out: Vec<u8> = []
+    draw(mut s, mut out)
+    out
+}
+priv fn close(a: f32, b: f32) -> bool { std.f32.abs(a - b) < 0.01 }
+
+test "the map is read with its links, facts first, and why each is there" {
+    let a = small()
+    assert a.len() == 7
+    assert a.links_of(0).len() == 3
+    let kinds = [a.links[at.to_u64()].kind for at in a.links_of(0)]
+    assert kinds == [USES, OWNER, ALIKE]
+    let six = [a.links[at.to_u64()] for at in a.links_of(6)]
+    assert [l.other(6) for l in six] == [3, 2]
+    assert a.reasons(six[0]) == ["apple", "pear"]
+    assert a.reasons(six[1]) == ["pear"]
+    assert a.reasons(a.links[0]).is_empty()
+    assert a.big(2) == 0 && a.big(6) == NOBODY
+    assert a.gaps[0].near == [6]
+}
+
+test "a map that points outside of itself is refused" {
+    for (from, to) in [("\"uses\":[0,1]", "\"uses\":[0,7]"), ("\"in\":0", "\"in\":9"), ("\"b\":1,", "\"b\":3,"), ("\"y\":[300,", "\"y\":["), ("\"terms\"", "\"term\"")] {
+        let bad = SMALL.replace(from, to)
+        assert bad != SMALL
+        let refused = try {
+            let _ = read(std.bytes.of_str(bad))?
+            false
+        } catch { _ => true }
+        assert refused
+    }
+}
+
+test "what lies between: common neighbours, or else the shortest way" {
+    let a = small()
+    assert between(a, [2, 3]) == [6]
+    assert between(a, [0, 3]) == [2, 6]
+    assert between(a, [0, 5]).is_empty()
+    assert between(a, [0, 1]).is_empty()
+    assert joined(a, 1, 0).len() == 2 && joined(a, 0, 3).is_empty()
+}
+
+test "what is under the pointer stays there while zooming" {
+    let s = scene()
+    let (x, y) = s.under(300.0, 200.0)
+    zoom_at(mut s, 3.0, 300.0, 200.0)
+    let (u, v) = s.under(300.0, 200.0)
+    assert close(x, u) && close(y, v)
+    zoom_to(mut s, 2.0, 300.0, 200.0)
+    assert settle(mut s) > 5
+    let (p, q) = s.under(300.0, 200.0)
+    assert std.f32.abs(x - p) < 0.5 && std.f32.abs(y - q) < 0.5
+}
+
+test "zoom has two ends" {
+    let s = scene()
+    for _ in 0..60u64 { zoom_at(mut s, 2.0, 10.0, 10.0) }
+    let near = s.near()
+    zoom_at(mut s, 2.0, 10.0, 10.0)
+    assert s.near() == near && near > 20.0
+    for _ in 0..60u64 { zoom_at(mut s, 0.5, 900.0, 10.0) }
+    assert s.near() > 0.5
+}
+
+test "a drag moves the map with the finger, glides and comes to rest" {
+    let s = scene()
+    zoom_at(mut s, 4.0, 500.0, 300.0)
+    let (x, y) = s.under(500.0, 300.0)
+    down(mut s, 500.0, 300.0)
+    for i in 1..=10u64 {
+        moved(mut s, 500.0 - i.to_f32() * 12.0, 300.0)
+        assert step(mut s, 0.016)
+    }
+    let (u, v) = s.under(380.0, 300.0)
+    assert close(x, u) && close(y, v)
+    assert up(mut s, 380.0, 300.0) == .Nothing
+    let there = s.cam.x
+    assert s.moves()
+    let n = settle(mut s)
+    assert s.cam.x > there && n > 10 && n < 120
+    assert !step(mut s, 0.016)
+}
+
+test "a finger that rests before it goes up leaves the map where it is, and so does one who wants no motion" {
+    for still in [false, true] {
+        let s = scene()
+        s.still = still
+        zoom_at(mut s, 4.0, 500.0, 300.0)
+        down(mut s, 500.0, 300.0)
+        for i in 1..=6u64 {
+            moved(mut s, 500.0 - i.to_f32() * 12.0, 300.0)
+            let _ = step(mut s, 0.016)
+        }
+        if !still { for _ in 0..12u64 { let _ = step(mut s, 0.016) } }
+        let _ = up(mut s, 428.0, 300.0)
+        let there = s.cam.x
+        let _ = settle(mut s)
+        assert close(s.cam.x, there)
+        see_project(mut s, 4)
+        assert s.moves() != still
+        if still { assert close(s.cam.x, 800.0) }
+    }
+}
+
+test "one press, two presses, and a press that strayed" {
+    let s = scene()
+    down(mut s, 100.0, 100.0)
+    moved(mut s, 102.0, 101.0)
+    assert up(mut s, 102.0, 101.0) == .Once
+    assert step(mut s, 0.1)
+    down(mut s, 104.0, 100.0)
+    assert up(mut s, 104.0, 100.0) == .Twice
+    down(mut s, 104.0, 100.0)
+    assert up(mut s, 104.0, 100.0) == .Once
+    for _ in 0..40u64 { let _ = step(mut s, 0.016) }
+    down(mut s, 104.0, 100.0)
+    assert up(mut s, 104.0, 100.0) == .Once
+    down(mut s, 104.0, 100.0)
+    moved(mut s, 160.0, 100.0)
+    assert up(mut s, 160.0, 100.0) == .Nothing
+}
+
+test "two fingers zoom by how far they are apart" {
+    let s = scene()
+    let near = s.near()
+    down(mut s, 400.0, 300.0)
+    down(mut s, 600.0, 300.0)
+    moved(mut s, 300.0, 300.0)
+    moved(mut s, 700.0, 300.0)
+    assert std.f32.abs(s.near() / near - 2.0) < 0.01
+    assert up(mut s, 700.0, 300.0) == .Nothing
+    assert s.held_down()
+    let_go(mut s)
+    assert !s.held_down() && !s.moves()
+}
+
+test "the pointer finds a dot, a name and a region, and nothing that is filtered out" {
+    let s = scene()
+    see_project(mut s, 4)
+    let _ = settle(mut s)
+    let _ = picture(mut s)
+    let (x, y) = s.seen(4)
+    assert s.at(x + 4.0, y, 12.0) == .Project(4)
+    assert s.at(x, y + 200.0, 12.0) == .Nothing
+    let names = [n for n in s.names if n.style == NAME && n.of == 4]
+    assert names.len() == 1
+    assert s.at(names[0].left + names[0].wide - 2.0, names[0].top + 9.0, 12.0) == .Project(4)
+    show(mut s, [true, true, true, true, false, true, true])
+    let _ = picture(mut s)
+    assert s.at(x + 4.0, y, 12.0) != .Project(4)
+    let far = scene()
+    let _ = picture(mut far)
+    let named = [n for n in far.names if n.style == REGION && n.of == 0]
+    assert named.len() == 1
+    assert far.at(named[0].left + 5.0, named[0].top + 12.0, 12.0) == .Region(0)
+}
+
+test "names never lie over each other" {
+    let s = scene()
+    for _ in 0..14u64 {
+        let _ = picture(mut s)
+        for i in 0..s.names.len() {
+            for j in 0..i {
+                let (a, b) = (s.names[i], s.names[j])
+                assert a.left >= b.left + b.wide || b.left >= a.left + a.wide || a.top >= b.top + b.high || b.top >= a.top + a.high
+            }
+        }
+        zoom_at(mut s, 1.35, 230.0, 300.0)
+    }
+}
+
+test "what is picked changes the picture, and nothing does while the map is still" {
+    let s = scene()
+    let plain = picture(mut s)
+    assert picture(mut s) == plain
+    pick(mut s, .Some(6), [], .None)
+    let one = picture(mut s)
+    assert one != plain
+    pick(mut s, .None, [2, 3], .None)
+    assert s.lit[6] == JOINED && s.lit[2] == PICKED && s.lit[0] == PLAIN
+    assert picture(mut s) != one
+    pick(mut s, .None, [], .Some(0))
+    assert s.lit[0] == GUESSED && s.lit[2] == GUESSED && s.lit[6] == JOINED
+    let _ = picture(mut s)
+    pick(mut s, .None, [], .None)
+    assert picture(mut s) == plain
+}
+
+test "any size draws" {
+    for (w, h) in [(0.0f32, 0.0f32), (1.0, 1.0), (3.0, 900.0), (900.0, 2.0), (390.0, 480.0), (333.0, 777.0)] {
+        let s = new(small(), [], [])
+        s.still = true
+        resize(mut s, w, h)
+        let (across, down) = s.dots()
+        for f in [Option<u32>.None, Option<u32>.Some(4)] {
+            pick(mut s, f, [], .None)
+            see_project(mut s, 4)
+            assert picture(mut s).len() == across.to_u64() * down.to_u64() * 4
+            see_gap(mut s, 0)
+            see_region(mut s, 2)
+            nudge(mut s, 0.3, -0.3)
+            let _ = picture(mut s)
+        }
+    }
+}

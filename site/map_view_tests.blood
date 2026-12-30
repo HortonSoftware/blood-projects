@@ -1,0 +1,80 @@
+//! The map as a visitor walks it, with the small list of page_tests.blood: what is pressed, what the column then says, and the address.
+namespace site
+
+/// chess and site are joined by a use, chess and Zebra resemble each other, and so do Zebra and site.
+priv const MAP: str = "{\"capturedAt\":\"2026-12-30T20:39:14.418Z\",\"size\":[1000,600],\"x\":[200,800,500,210,790,400],\"y\":[300,300,200,310,320,400],\"r\":[0,1,-1,0,1,0],\"regions\":[{\"name\":\"boards\",\"x\":250,\"y\":330,\"n\":3,\"words\":[],\"level\":0},{\"name\":\"servers\",\"x\":795,\"y\":310,\"n\":2,\"words\":[],\"level\":0}],\"links\":{\"uses\":[1,0,3,0],\"owner\":[],\"packages\":[],\"alike\":[0,2,50,1,2,40]},\"why\":[0,-1,-1,1,0,-1],\"terms\":[\"chess\",\"pages\"],\"gaps\":[{\"a\":0,\"b\":1,\"have\":1,\"expect\":9,\"near\":[2]}]}"
+
+priv fn mapped(query: str) -> State {
+    let s = opened(query)
+    let _ = after(mut s, .Mapped(.Ok(web.Response { body: std.bytes.of_str(MAP) })))
+    let _ = after(mut s, .Map(.Told("${TOLD}s 0 0 64000 38400 64000 640")))
+    s
+}
+priv fn gone(c: web.Cmds<Msg>) -> str { std.text.join([n.0.clone() for n in web.internal.navigations(c)], " ") }
+
+test "the map is the first view, and the list stays in the address" {
+    let s = mapped("")
+    assert s.chart.on_map() && html(s).contains("boards") && !html(s).contains("A chess engine")
+    let c = after(mut s, .Map(.View(true)))
+    assert gone(c) == "/blood-projects/?view=list"
+    assert html(s).contains("A chess engine")
+    let c = after(mut s, .Kind(2))
+    assert gone(c) == "/blood-projects/?kind=games&view=list"
+    let c = after(mut s, .Map(.View(false)))
+    assert gone(c) == "/blood-projects/?kind=games"
+}
+
+test "a project that is chosen shows its links by reason, and each leads on" {
+    let s = mapped("")
+    let c = after(mut s, .Map(.Choose(0)))
+    assert gone(c) == "/blood-projects/?at=ann/chess"
+    let page = html(s)
+    assert page.contains("A chess engine") && page.contains("Used by") && page.contains("About the same thing?") && page.contains("Forks") && !page.contains("Same owner")
+    assert page.contains("href=\"https://github.com/ann/chess\"")
+    let c = after(mut s, .Map(.Choose(2)))
+    assert gone(c) == "/blood-projects/?at=cat/Zebra"
+    let c = after(mut s, .Map(.Close))
+    assert gone(c) == "/blood-projects/"
+}
+
+test "two that are compared say what they share, what one has, and what lies between" {
+    let s = mapped("?at=ann/chess")
+    let _ = after(mut s, .Map(.Add))
+    let c = after(mut s, .Map(.Choose(1)))
+    assert gone(c) == "/blood-projects/?pick=ann/chess,bob/site"
+    let page = html(s)
+    assert page.contains("They share") && page.contains("Only chess") && page.contains("site uses chess")
+    assert page.contains("cat/") && page.contains("${ADDRESS}?pick=ann/chess,bob/site")
+    let c = after(mut s, .Map(.Remove(0)))
+    assert gone(c) == "/blood-projects/?at=bob/site"
+}
+
+test "an address opens what it names, and forgets what is unknown" {
+    assert mapped("?pick=ann/chess,no/body,cat/Zebra").address_now() == "?pick=ann/chess,cat/Zebra"
+    assert mapped("?pick=ann/chess").address_now() == "?at=ann/chess"
+    assert mapped("?at=no/body").address_now() == ""
+    assert mapped("?kind=games&at=ann/chess").address_now() == "?kind=games&at=ann/chess"
+    let s = mapped("?openings=boards/servers")
+    assert s.address_now() == "?openings=boards/servers" && html(s).contains("Closest to both")
+    // Back to an address without it.
+    let _ = after(mut s, .Address("/blood-projects/"))
+    assert s.address_now() == "" && !html(s).contains("Closest to both")
+}
+
+test "Enter in the search goes to the project that is called so" {
+    let s = mapped("")
+    let _ = after(mut s, .Typed("zebra"))
+    let c = after(mut s, .Map(.First))
+    assert gone(c).ends_with("?q=zebra&at=cat/Zebra")
+}
+
+test "a map that did not come, or belongs to another list, leaves the list" {
+    let s = opened("")
+    let _ = after(mut s, .Mapped(.Ok(web.Response { status: 404 })))
+    assert s.chart.failed && !s.chart.ready
+    let _ = after(mut s, .Map(.View(true)))
+    assert html(s).contains("A chess engine")
+    let s = opened("")
+    let _ = after(mut s, .Mapped(.Ok(web.Response { body: std.bytes.of_str(std.text.replace(MAP, "2026-12-30", "2026-12-29")) })))
+    assert s.chart.failed
+}

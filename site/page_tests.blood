@@ -11,20 +11,20 @@ priv const LIST: str = """
 {"n":"fay/_apes","s":1,"c":"2026-05-03","p":"2026-12-30T00:00Z","k":["games"],"z":1}]}
 """
 
-priv fn opened(query: str) -> State {
+fn opened(query: str) -> State {
     let s = State {}
     let c = web.Cmds.new<Msg>()
     mounted(mut s, web.Env { now_ms: 1_798_664_400_000, path: "/blood-projects/", query: query.clone() }, mut c)
     let _ = after(mut s, .Loaded(.Ok(web.Response { body: std.bytes.of_str(LIST) })))
     s
 }
-priv fn after(mut s: State, move m: Msg) -> web.Cmds<Msg> {
+fn after(mut s: State, move m: Msg) -> web.Cmds<Msg> {
     let c = web.Cmds.new<Msg>()
     on(mut s, move m, mut c)
     c
 }
 priv fn names(s: State) -> str { std.text.join([s.data.bit(s.data.projects[i.to_u64()].name).to_owned() for i in s.found.shown], " ") }
-priv fn html(s: State) -> str { web.render_view<Msg> { v => draw(s, mut v) } }
+fn html(s: State) -> str { web.render_view<Msg> { v => draw(s, mut v) } }
 
 test "starts without forks, copies, archived projects and those that hardly use Blood" {
     let s = opened("")
@@ -92,10 +92,10 @@ test "the address keeps what is picked, in the order it was picked, and forgets 
 }
 
 test "clear keeps the order and nothing else" {
-    let s = opened("?q=chess&kind=games&stars=10&pkg=ui&license=MIT&only=used&also=forks&sort=new")
+    let s = opened("?q=chess&kind=games&stars=10&pkg=ui&license=MIT&only=used&also=forks&sort=new&view=list")
     assert s.pick.filters() == 5
     let c = after(mut s, .Clear)
-    assert web.internal.navigations(c) == [("/blood-projects/?sort=new", true)]
+    assert web.internal.navigations(c) == [("/blood-projects/?sort=new&view=list", true)]
     assert s.typed == "" && names(s) == "cat/Zebra bob/site ann/chess"
     assert html(s).contains("id=\"clear\" hidden")
 }
@@ -108,10 +108,10 @@ test "an address that this page wrote itself changes nothing" {
 }
 
 test "only addresses of the web become links, and text stays text" {
-    let page = html(opened(""))
+    let page = html(opened("?view=list"))
     assert page.contains("href=\"https://chess.example\"") && !page.contains("javascript:")
     assert page.contains("Serves \"pages\"") || page.contains("Serves &quot;pages&quot;")
-    assert html(opened("?q=zzz")).contains("No project matches all of these filters.")
+    assert html(opened("?q=zzz&view=list")).contains("No project matches all of these filters.")
 }
 
 test "a list that did not come, or only half, says so" {
@@ -140,5 +140,5 @@ test "a wide space and one that does not break part words like any other" {
 }
 
 test "names the type that fits best first" {
-    assert html(opened("")).contains("Games and graphics, AI and agents")
+    assert html(opened("?view=list")).contains("Games and graphics, AI and agents")
 }

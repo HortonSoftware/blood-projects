@@ -42,10 +42,14 @@ pub struct State {
     priv rack: rack.Scene = rack.Scene { tubes: [], any: false }
     priv moves: bool = false
     priv under: Option<u8> = .None
+    pub chart: Chart = Chart {}
 }
 
 pub enum Msg {
     Loaded(Result<web.Response, web.NetError>)
+    Mapped(Result<web.Response, web.NetError>)
+    Map(Do)
+    Type(str)
     Address(str)
     Typed(str)
     Search
@@ -80,7 +84,7 @@ impl web.Route for Here {
     fn href(r: Self) -> str { r.text.clone() }
 }
 
-pub fn app() -> web.App<State, Msg> { web.App.from("site", start, draw, on).on_mount(mounted).listen(listen) }
+pub fn app() -> web.App<State, Msg> { web.App.from("site", start, draw, on).on_mount(mounted).listen(listen).tick(on_frame) }
 
 priv fn start(move _nothing: ()) -> State { State {} }
 
@@ -91,18 +95,22 @@ priv fn mounted(mut s: State, env: web.Env, mut c: web.Cmds<Msg>) {
     s.still = env.motion != .Full
     s.rack = rack.new(TUBES)
     s.paint(mut c)
+    s.map_address()
+    s.chart.asked = c.fetch(web.Request.get("map.json")).raw()
     let _ = c.fetch(web.Request.get("projects.json"))
 }
 
 priv fn listen(s: State, mut sub: web.Subs<Msg>) {
-    sub.responses { _, move r => .Loaded(move r) }
+    let asked = s.chart.asked
+    sub.responses { id, move r => if id.raw() == asked { .Mapped(move r) } else { .Loaded(move r) } }
     if s.phase != .Ready { return }
-    sub.route<Here, Msg> { move h => .Address(h.text) }
+    sub.route<Here, Msg> { move h => if h.text.starts_with(TOLD) { .Map(.Told(h.text)) } else { .Address(h.text) } }
     if s.waits { sub.after("typing-${s.typing}", std.time.millis(120), .Search) }
     if s.lists > 0 { sub.after("say-${s.lists}", std.time.millis(400), .Say) }
     if s.turned { sub.after("turn-${s.lists}", std.time.millis(60), .Turned) }
-    if s.moves { sub.every("rack", std.time.millis(FRAME_MS), .Frame) }
+    if s.moves && s.chart.list { sub.every("rack", std.time.millis(FRAME_MS), .Frame) }
     if s.sheet == .Opening { sub.after("sheet", std.time.millis(150), .SheetIsOpen) }
+    if s.chart.focused { map_keys(mut sub) }
     if s.sheet == .Away {
         sub.shortcut("/", .ToSearch)
         // On many keyboards it takes Shift to type it.
@@ -112,7 +120,19 @@ priv fn listen(s: State, mut sub: web.Subs<Msg>) {
 
 priv fn on(mut s: State, move msg: Msg, mut c: web.Cmds<Msg>) {
     match move msg {
-        .Loaded(r) => s.loaded(move r, mut c)
+        .Loaded(r) => {
+            s.loaded(move r, mut c)
+            let _ = s.map_joined()
+        }
+        .Mapped(r) => {
+            s.map_came(move r)
+            let _ = s.map_joined()
+        }
+        .Map(m) => s.on_map(move m, mut c)
+        .Type(id) => {
+            s.pick.kinds = [i.to_u8() for i in 0..s.data.kinds.len() + 1 if kind_id(s.data, i) == id]
+            s.renew(true, mut c)
+        }
         .Address(text) => {
             let query = text[text.find("?") ?? text.len()..].clone()
             if query == s.address { c.skip_draw(); return }
@@ -120,6 +140,7 @@ priv fn on(mut s: State, move msg: Msg, mut c: web.Cmds<Msg>) {
             s.follow_address()
             s.ticks += 1
             s.renew(false, mut c)
+            s.map_address()
         }
         .Typed(text) => {
             s.pick.q = plain_spaces(text).trim()
@@ -250,16 +271,17 @@ priv fn State.follow_address(mut s: State) {
 }
 
 /// Makes the list again for what is picked. `by_hand` is false when the address changed first: then it is not written, and the page stays where it is.
-priv fn State.renew(mut s: State, by_hand: bool, mut c: web.Cmds<Msg>) {
+fn State.renew(mut s: State, by_hand: bool, mut c: web.Cmds<Msg>) {
     let sort = s.pick.sort.to_u64()
     if s.orders[sort].is_empty() { s.orders[sort] = order_by(s.data, s.pick.sort) }
     s.found = find(s.data, s.pick, s.orders[sort])
     s.drawn = std.num.min(s.found.shown.len(), PAGE)
     s.lists += 1
     s.fill(mut c)
+    s.map_filter()
     if !by_hand { return }
     s.turned = true
-    let address = write_address(s.data, s.pick)
+    let address = s.address_now()
     if address != s.address {
         s.address = address
         c.navigate("${s.path}${s.address}", web.NavigateOptions { replace: true })
@@ -267,7 +289,7 @@ priv fn State.renew(mut s: State, by_hand: bool, mut c: web.Cmds<Msg>) {
 }
 
 /// Tells the rack how full each tube is. The fullest is nearly full, and none that has a project is empty.
-priv fn State.fill(mut s: State, mut c: web.Cmds<Msg>) {
+fn State.fill(mut s: State, mut c: web.Cmds<Msg>) {
     let most: u32 = 1
     let tubes = s.rack.tubes.len()
     for i in 0..tubes { if i < s.found.kinds.len() { most = std.num.max(most, s.found.kinds[i]) } }

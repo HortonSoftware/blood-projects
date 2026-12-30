@@ -1,0 +1,119 @@
+//! What is under a place, and what lies between projects.
+namespace map
+
+/// The map cut into squares, with the projects in each: `all[starts[c]..starts[c + 1]]`.
+priv struct Buckets { across: u64 = 0, down: u64 = 0, side: f32 = 1.0, starts: Vec<u32> = [], all: Vec<u32> = [] }
+
+priv fn sorted_into(a: Atlas) -> Buckets {
+    let side = std.f32.max(1.0, a.wide / 96.0)
+    let b = Buckets { across: (a.wide / side).to_u64() + 1, down: (a.high / side).to_u64() + 1, side }
+    b.starts = Vec.filled(b.across * b.down + 1, 0)
+    for i in 0..a.len() { b.starts[b.cell(a.xs[i], a.ys[i]) + 1] += 1 }
+    for c in 0..b.across * b.down { b.starts[c + 1] += b.starts[c] }
+    let at = b.starts.clone()
+    b.all = Vec.filled(a.len(), 0)
+    for i in 0..a.len() {
+        let c = b.cell(a.xs[i], a.ys[i])
+        b.all[at[c].to_u64()] = i.to_u32()
+        at[c] += 1
+    }
+    b
+}
+priv fn Buckets.cell(b: Buckets, x: f32, y: f32) -> u64 { std.num.min((y / b.side).to_u64(), b.down - 1) * b.across + std.num.min((x / b.side).to_u64(), b.across - 1) }
+
+@derive(Copy, Eq)
+pub enum Found { Nothing, Project(u32), Region(u32) }
+
+/// What a finger of this width points at: a name, or else the nearest dot that is drawn. What stands out goes first.
+pub fn Scene.at(s: Scene, x: f32, y: f32, reach: f32) -> Found {
+    for n in s.names {
+        if x < n.left - 3.0 || x > n.left + n.wide + 3.0 || y < n.top - 1.0 || y > n.top + n.high + 1.0 { continue }
+        return if n.style == REGION || n.style == PART { .Region(n.of) } else { .Project(n.of) }
+    }
+    let (mx, my) = s.under(x, y)
+    let far = reach / s.cam.zoom
+    let b = s.buckets
+    let best = NOBODY
+    let least = far * far
+    let (left, right) = ((std.f32.max(0.0, mx - far) / b.side).to_u64(), std.num.min(b.across - 1, (std.f32.max(0.0, mx + far) / b.side).to_u64()))
+    let (top, low) = ((std.f32.max(0.0, my - far) / b.side).to_u64(), std.num.min(b.down - 1, (std.f32.max(0.0, my + far) / b.side).to_u64()))
+    let near = s.near()
+    for cy in top..=low {
+        for cx in left..=right {
+            let c = cy * b.across + cx
+            for i in b.all[b.starts[c].to_u64()..b.starts[c + 1].to_u64()] {
+                let p = i.to_u64()
+                if !s.drawn(p, near) { continue }
+                let (dx, dy) = (s.atlas.xs[p] - mx, s.atlas.ys[p] - my)
+                // A large dot is easier to hit, and so is one that stands out.
+                let d = (dx * dx + dy * dy) * (if s.lit[p] != PLAIN { 0.3 } else if s.size[p] > 2 { 0.5 } else { 1.0 })
+                if d < least {
+                    least = d
+                    best = i
+                }
+            }
+        }
+    }
+    if best == NOBODY { .Nothing } else { .Project(best) }
+}
+
+/// The links straight from one to the other, facts first.
+pub fn joined(a: Atlas, p: u32, q: u32) -> Vec<Link> {
+    let out: Vec<Link> = []
+    for at in a.links_of(p) {
+        let l = a.links[at.to_u64()]
+        if l.other(p) == q { out.push(l) }
+    }
+    out
+}
+
+/// What lies between projects: those joined to two of them or more, the closest first. If two have nobody in common, the shortest way from one to the other.
+pub fn between(a: Atlas, picks: Vec<u32>) -> Vec<u32> {
+    let near: Map<u32, (u32, u32)> = Map.new()
+    for p in picks {
+        let seen: Vec<u32> = []
+        for at in a.links_of(p) {
+            let l = a.links[at.to_u64()]
+            let o = l.other(p)
+            if picks.contains(o) || seen.contains(o) { continue }
+            seen.push(o)
+            let was = near.get_cloned(o) ?? (0, 0)
+            near.insert(o, (was.0 + 1, was.1 + l.strength.to_u32()))
+        }
+    }
+    let out: Vec<(u32, u32)> = []
+    near.for_each { k, v => if v.0 > 1 { out.push((v.0 * 1000 + v.1, k)) } }
+    out.sort_by { x, y => match y.0.cmp(x.0) { .Equal => x.1.cmp(y.1), o => o } }
+    if out.is_empty() && picks.len() == 2 && joined(a, picks[0], picks[1]).is_empty() { return way(a, picks[0], picks[1]) }
+    [x.1 for x in out]
+}
+
+/// The projects on the shortest way from one to another, without the two. Empty when there is none of at most six steps.
+priv fn way(a: Atlas, from: u32, to: u32) -> Vec<u32> {
+    let back: Vec<u32> = Vec.filled(a.len(), NOBODY)
+    back[from.to_u64()] = from
+    let edge: Vec<u32> = [from]
+    for _ in 0..6u64 {
+        let next: Vec<u32> = []
+        for i in edge {
+            for at in a.links_of(i) {
+                let o = a.links[at.to_u64()].other(i)
+                if back[o.to_u64()] != NOBODY { continue }
+                back[o.to_u64()] = i
+                if o == to {
+                    let out: Vec<u32> = []
+                    let p = i
+                    while p != from {
+                        out.push(p)
+                        p = back[p.to_u64()]
+                    }
+                    out.reverse()
+                    return out
+                }
+                next.push(o)
+            }
+        }
+        edge = move next
+    }
+    []
+}

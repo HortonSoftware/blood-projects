@@ -1,0 +1,208 @@
+//! Which names stand in the picture. For each degree of nearness it is worked out once which fit beside each other, so none comes or goes while the map is only moved.
+namespace map
+
+pub const NAME: u8 = 0
+/// A name that stands out, and that of what is picked.
+pub const STRONG: u8 = 1
+pub const CHOSEN: u8 = 2
+/// Of a big region, and of a smaller one in it.
+pub const REGION: u8 = 3
+pub const PART: u8 = 4
+
+@derive(Copy)
+pub struct Name {
+    /// A project, or a region for the last two styles.
+    pub of: u32
+    pub style: u8
+    pub left: f32
+    pub top: f32
+    pub wide: f32
+    pub high: f32
+}
+
+/// How wide a letter is, in pixels, in names of projects and of regions: the page draws them in that size. No name is longer than LONGEST letters.
+pub const LETTER: f32 = 7.9
+pub const REGION_LETTER: f32 = 10.5
+pub const PART_LETTER: f32 = 7.6
+pub const LONGEST: u8 = 26
+
+/// The name of a region in the lines it is written in: a long one breaks before its "and".
+pub fn lines(name: str) -> Vec<str> {
+    let cut = name.find(" and ") ?? 0
+    if name.len() > 15 && cut > 0 { return [name[0..cut].clone(), name[cut + 1..].clone()] }
+    [name.clone()]
+}
+/// On a phone the names of the regions are smaller, so that more of them fit.
+pub fn Scene.narrow(s: Scene) -> bool { s.wide < 600.0 }
+pub fn Scene.region_letter(s: Scene) -> f32 { if s.narrow() { PART_LETTER } else { REGION_LETTER } }
+/// How wide and how high that is.
+priv fn Scene.box_of(s: Scene, r: Region) -> (f32, f32) {
+    let all = lines(r.name)
+    let most: u64 = 0
+    for l in all { most = std.num.max(most, l.len()) }
+    let (letter, line) = if r.level == 0 { (s.region_letter(), if s.narrow() { 17.0 } else { 22.0f32 }) } else { (PART_LETTER, 17.0f32) }
+    (most.to_f32() * letter, all.len().to_f32() * line)
+}
+
+/// The names for one degree of nearness.
+priv struct Shelf { step: i64, projects: Vec<u32>, regions: Vec<(u32, f32)> }
+
+/// Boxes that are taken, found by squares of 120 by 24 pixels.
+priv struct Taken { across: i64, down: i64, first: Vec<u32>, next: Vec<u32>, box: Vec<(f32, f32, f32, f32)> }
+priv fn taken(wide: f32, high: f32) -> Taken {
+    let across = std.num.clamp((wide / 120.0).to_i64() + 1, 1, 2000)
+    let down = std.num.clamp((high / 24.0).to_i64() + 1, 1, 4000)
+    Taken { across, down, first: Vec.filled((across * down).to_u64(), NOBODY), next: [], box: [] }
+}
+/// Takes a box unless another is in the way.
+priv fn Taken.take(mut t: Taken, left: f32, top: f32, right: f32, low: f32) -> bool {
+    let (x0, x1) = (std.num.clamp((left / 120.0).to_i64(), 0, t.across - 1), std.num.clamp((right / 120.0).to_i64(), 0, t.across - 1))
+    let (y0, y1) = (std.num.clamp((top / 24.0).to_i64(), 0, t.down - 1), std.num.clamp((low / 24.0).to_i64(), 0, t.down - 1))
+    for y in y0..=y1 {
+        for x in x0..=x1 {
+            let at = t.first[(y * t.across + x).to_u64()]
+            while at != NOBODY {
+                let b = t.box[(at / 32).to_u64()]
+                if left < b.2 && right > b.0 && top < b.3 && low > b.1 { return false }
+                at = t.next[at.to_u64()]
+            }
+        }
+    }
+    let me = t.box.len().to_u32()
+    t.box.push((left, top, right, low))
+    let slot = me * 32
+    for _ in 0..32u64 { t.next.push(NOBODY) }
+    for y in y0..=y1 {
+        for x in x0..=x1 {
+            if slot >= me * 32 + 32 { return true }
+            let c = (y * t.across + x).to_u64()
+            t.next[slot.to_u64()] = t.first[c]
+            t.first[c] = slot
+            slot += 1
+        }
+    }
+    true
+}
+
+priv fn Scene.width_of(s: Scene, i: u32) -> f32 { std.num.min(s.letters[i.to_u64()], LONGEST).to_f32() * LETTER }
+
+/// The shelf for how near it is now: each step is half as near again.
+priv fn Scene.shelf(mut s: Scene) -> u64 {
+    let near = std.f32.max(0.5, s.near())
+    let step = std.f32.floor(std.f32.log2(near) * 2.0 + 0.001).to_i64()
+    for i in 0..s.shelves.len() { if s.shelves[i].step == step { return i } }
+    let least = std.f32.exp2(step.to_f32() / 2.0)
+    let zoom = s.least() * least
+    let t = taken(s.atlas.wide * zoom, s.atlas.high * zoom)
+    let shelf = Shelf { step, projects: [], regions: [] }
+    for level in 0..2u8 {
+        if (if level == 0 { least > 5.0 } else { least < 1.9 || least > 15.0 }) { continue }
+        for r in 0..s.atlas.regions.len() {
+            let it = s.atlas.regions[r]
+            if it.level != level { continue }
+            // Hardly anything of it is left by the filters.
+            if level == 0 && s.bodies.tops[r] < s.full[r] * 0.2 { continue }
+            let (wide, high) = s.box_of(it)
+            let (half, tall) = (wide / 2.0, high / 2.0)
+            let (x, y) = (it.x * zoom, it.y * zoom)
+            // In its middle, or else a little above or below.
+            for off in [0.0f32, -26.0, 26.0, -46.0, 46.0] {
+                // Never on the body of another.
+                let there = if level == 0 && off != 0.0 { whose(s.ground, it.x, it.y + off / zoom) } else { NOBODY }
+                if there != NOBODY && there != r.to_u32() { continue }
+                if t.take(x - half - 8.0, y + off - tall - 4.0, x + half + 8.0, y + off + tall + 4.0) {
+                    shelf.regions.push((r.to_u32(), off))
+                    break
+                }
+            }
+        }
+    }
+    // Far away only what many know has a name.
+    let least_size: u8 = if least < 1.3 { 4 } else if least < 2.7 { 3 } else if least < 5.5 { 2 } else if least < 9.0 { 1 } else { 0 }
+    let (wide, high) = if least < 5.5 { (26.0f32, 12.0f32) } else { (14.0f32, 5.0f32) }
+    for i in s.order {
+        let p = i.to_u64()
+        if s.size[p] < least_size { break }
+        if !s.shown[p] { continue }
+        let (x, y) = (s.atlas.xs[p] * zoom, s.atlas.ys[p] * zoom)
+        if t.take(x - 7.0, y - 10.0 - high, x + 12.0 + s.width_of(i) + wide, y + 10.0 + high) { shelf.projects.push(i) }
+    }
+    s.shelves.push(shelf)
+    s.shelves.len() - 1
+}
+
+/// Puts the names into the picture as it is now. Nothing stands half outside.
+fn Scene.name_all(mut s: Scene) {
+    let out: Vec<Name> = []
+    let near = s.near()
+    if s.any_lit { s.name_lit(mut out) } else {
+        let at = s.shelf()
+        for r in s.shelves[at].regions { s.name_region(r.0, r.1, mut out) }
+        for i in s.shelves[at].projects { s.name_project(i, NAME, near, mut out) }
+    }
+    if s.hover is .Some(i) {
+        // The one under the pointer goes over the others.
+        let there = for n in out { if n.of == i && n.style < REGION { break true } } else { false }
+        if !there {
+            let one: Vec<Name> = []
+            s.name_project(i, STRONG, near, mut one)
+            for n in one {
+                out.retain { o => o.left > n.left + n.wide + 6.0 || o.left + o.wide < n.left - 6.0 || o.top > n.top + n.high || o.top + o.high < n.top }
+                out.push(n)
+            }
+        }
+        for n in mut out { if n.of == i && n.style == NAME { n.style = STRONG } }
+    }
+    s.names = out
+}
+
+/// The buttons stand at the bottom right, or along the whole bottom of a narrow picture. No name goes there.
+priv fn Scene.under_buttons(s: Scene, right: f32, low: f32) -> bool { low > s.high - 56.0 && (s.narrow() || right > s.wide - 236.0) }
+priv fn Scene.name_region(s: Scene, r: u32, off: f32, mut out: Vec<Name>) {
+    let it = s.atlas.regions[r.to_u64()]
+    let (wide, high) = s.box_of(it)
+    let (x, y) = s.dot_of(it.x, it.y)
+    let (left, top) = (std.f32.round(x - wide / 2.0), std.f32.round(y + off - high / 2.0))
+    if left < 6.0 || top < 6.0 || left + wide > s.wide - 6.0 || top + high > s.high - 6.0 || s.under_buttons(left + wide, top + high) { return }
+    out.push(Name { of: r, style: if it.level == 0 { REGION } else { PART }, left, top, wide, high })
+}
+priv fn Scene.name_project(s: Scene, i: u32, style: u8, near: f32, mut out: Vec<Name>) {
+    let p = i.to_u64()
+    let (x, y) = s.dot_of(s.atlas.xs[p], s.atlas.ys[p])
+    if x < 0.0 || y < 12.0 || x > s.wide || y > s.high - 12.0 { return }
+    let wide = s.width_of(i)
+    let off = s.dots_wide(p, near).to_f32() * DOT / 2.0 + (if style == CHOSEN { 15.0 } else { 6.0 })
+    let over = x + off + wide > s.wide - 6.0
+    // Where a name does not fit at the right it goes to the left, but only one that stands out: the others have no room set aside there.
+    if over && (style == NAME && !s.any_lit) { return }
+    let left = if over { x - off - wide } else { x + off }
+    if left < 4.0 || (style != CHOSEN && s.under_buttons(left + wide, y + 9.0)) { return }
+    out.push(Name { of: i, style, left: std.f32.round(left), top: std.f32.round(y - 9.0), wide, high: 18.0 })
+}
+
+/// Names of what stands out: what is picked first, then the closest to it.
+priv fn Scene.name_lit(s: Scene, mut out: Vec<Name>) {
+    let near = s.near()
+    let wanted: Vec<(u32, u8)> = []
+    if s.gap is .Some(g) && g.to_u64() < s.atlas.gaps.len() {
+        let it = s.atlas.gaps[g.to_u64()]
+        for r in [it.a, it.b] { s.name_region(r, 0.0, mut out) }
+        for i in it.near { wanted.push((i, STRONG)) }
+    }
+    for i in s.picks { wanted.push((i, CHOSEN)) }
+    if s.picks.is_empty() && s.focus is .Some(i) { wanted.push((i, CHOSEN)) }
+    for at in s.bright {
+        let l = s.atlas.links[at.to_u64()]
+        for i in [l.a, l.b] { if s.lit[i.to_u64()] != PICKED { wanted.push((i, if s.lit[i.to_u64()] == JOINED { STRONG } else { NAME })) } }
+    }
+    for w in wanted {
+        if out.len() > 60 { break }
+        if w.1 != CHOSEN && !s.shown[w.0.to_u64()] { continue }
+        let one: Vec<Name> = []
+        s.name_project(w.0, w.1, near, mut one)
+        for n in one {
+            let free = for o in out { if n.left < o.left + o.wide + 8.0 && n.left + n.wide + 8.0 > o.left && n.top < o.top + o.high + 1.0 && n.top + n.high + 1.0 > o.top { break false } } else { true }
+            if free { out.push(n) }
+        }
+    }
+}

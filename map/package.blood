@@ -1,0 +1,2 @@
+/// The map of the projects as a picture that can be moved: where one looks, what is under the pointer, what joins two projects, and one colour for each dot.
+Package { name: "map", src: ".", caps: [], test_caps: [] }

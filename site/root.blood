@@ -2,4 +2,39 @@
 namespace site
 
 @export("bw_call")
-pub fn bw_call(op: u32, h: u64, arg: u32, input: [u8], mut out: [u8]) -> u64 { web.host.dispatch_prod(app(), op, h, arg, input, mut out) }
+pub fn bw_call(op: u32, h: u64, arg: u32, input: [u8], mut out: [u8]) -> u64 {
+    // The map has to know its size, how far a wheel has turned over it, and when the next picture is due. The framework knows all three
+    // and tells an app none of them, so they go to the page as an address that no browser has.
+    if op == web.internal.HOST_LAYOUT { return worth(told(h, arg, "s${measures(input)}", mut out), out) }
+    let n = web.host.dispatch_prod(app(), op, h, arg, input, mut out, true)
+    // An answer to a frame that holds more than "no more frames" says that the map waits for this one.
+    if op == web.internal.HOST_FRAME && n >= 16 && out.len() >= 16 && out[12] > 1 { return told(h, arg, "f", mut out) }
+    if op == web.internal.HOST_EVENT { worth(n, out) } else { n }
+}
+
+/// Every message makes the framework ask for one more frame. An answer with nothing else in it would run that frame for nothing, and the
+/// browser would forget what it measures. What moves the map draws the page, which asks again.
+priv fn worth(n: u64, out: [u8]) -> u64 { if n == LONE && out.len() >= 16 && out[12] == 1 { 0 } else { n } }
+/// The head of an answer, and "one more frame".
+priv const LONE: u64 = web.internal.BWOP_HEADER_LEN + 2
+
+priv fn told(h: u64, arg: u32, what: str, mut out: [u8]) -> u64 {
+    let text = "$TOLD$what"
+    let event: Vec<u8> = [web.internal.IN_ROUTE]
+    event.push_u32_le(text.len().to_u32())
+    event.push_str(text)
+    web.host.dispatch_prod(app(), web.internal.HOST_EVENT, h, arg, event, mut out, true)
+}
+
+/// The lengths that were measured, in 64ths of a pixel, in the order in which map_panel.blood asks for them.
+priv fn measures(rows: [u8]) -> str {
+    let all: Vec<str> = []
+    let at: u64 = 4
+    while at + 12 <= rows.len() {
+        let bits = rows[at + 8].to_u32() | rows[at + 9].to_u32() << 8 | rows[at + 10].to_u32() << 16 | rows[at + 11].to_u32() << 24
+        let long = std.f32.from_bits(bits)
+        all.push("${if std.f32.is_finite(long) { std.f32.round(long * 64.0).to_i64() } else { 0 }}")
+        at += 12
+    }
+    std.text.join(all, " ")
+}

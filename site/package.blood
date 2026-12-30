@@ -6,6 +6,7 @@ Package {
     test_caps: []
     ffi: Ffi { symbols: ["bw_call"] }
     deps: [
+        Dep { name: "map", source: .Path { path: "../map" } }
         Dep { name: "rack", source: .Path { path: "../rack" } }
         Dep { name: "web", source: .Git { url: "https://github.com/anomalyco/blood-web.git", rev: "3f68a548e224f9cdfcc4398dd1dc1cbd0d3f14cd", path: "pkg/web" } }
     ]
