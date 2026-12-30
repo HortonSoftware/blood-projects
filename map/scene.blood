@@ -62,7 +62,21 @@ pub struct Scene {
     priv last: Spot = Spot { x: 0.0, y: 0.0 }
     pub focus: Option<u32> = .None
     pub picks: Vec<u32> = []
+    /// The project under the pointer, or nearest the middle for the keyboard; and the region.
     pub hover: Option<u32> = .None
+    pub over: Option<u32> = .None
+    /// The region that is open.
+    pub opened: Option<u32> = .None
+    /// The best known of the open region: they always have a dot and come first for a name.
+    priv kept: Vec<u32> = []
+    priv is_kept: Vec<bool> = []
+    /// How many the filters leave in each region, a smaller one's in the big one too; and in none.
+    pub counts: Vec<u32> = []
+    pub outside: u32 = 0
+    /// So few are left that each has a dot, however far away.
+    priv few: bool = false
+    /// Where the name of each big region stands, when some of it is left.
+    priv spots: Vec<Option<(f32, f32)>> = []
     pub gap: Option<u32> = .None
     /// PLAIN to PICKED for each project; and the links that stand out.
     priv lit: Vec<u8> = []
@@ -106,7 +120,7 @@ pub fn new(move atlas: Atlas, move stars: Vec<u32>, move letters: Vec<u8>) -> Sc
     for r in 0..s.atlas.regions.len() {
         let it = s.atlas.regions[r]
         if it.level != 0 || whose(s.ground, it.x, it.y) == r.to_u32() || s.bodies.tops[r] <= 0.0 { continue }
-        let (x, y) = heart_of(s.ground, r.to_u32())
+        let (x, y) = heart_of(s.ground, r.to_u32()) ?? continue
         s.atlas.regions[r].x = x
         s.atlas.regions[r].y = y
     }
@@ -114,7 +128,61 @@ pub fn new(move atlas: Atlas, move stars: Vec<u32>, move letters: Vec<u8>) -> Sc
     for i in 0..n { s.reach = std.f32.max(s.reach, s.out_at(s.atlas.xs[i], s.atlas.ys[i])) }
     s.shown = all
     s.cam = Camera { zoom: 0.0 }
+    s.is_kept = Vec.filled(n, false)
+    s.count()
     s
+}
+/// What follows from what the filters let through.
+priv fn Scene.count(mut s: Scene) {
+    let all = s.atlas.regions.len()
+    s.counts = Vec.filled(all, 0)
+    s.outside = 0
+    let left: u64 = 0
+    for i in 0..s.atlas.len() {
+        if !s.shown[i] { continue }
+        left += 1
+        let r = s.atlas.home[i]
+        if r == NOBODY {
+            s.outside += 1
+            continue
+        }
+        s.counts[r.to_u64()] += 1
+        let big = s.atlas.whole_of(r)
+        if big != r { s.counts[big.to_u64()] += 1 }
+    }
+    s.few = left <= FEW && left < s.atlas.len()
+    s.spots = []
+    for r in 0..all {
+        let it = s.atlas.regions[r]
+        // A small one in a big one without a name stands for it far away.
+        s.spots.push(if s.counts[r] == 0 { Option.None } else if it.level != 0 { Option.Some((it.x, it.y)) } else if whose(s.bodies, it.x, it.y) == r.to_u32() { Option.Some((it.x, it.y)) } else { heart_of(s.bodies, r.to_u32()) })
+    }
+    s.keep()
+}
+priv const FEW: u64 = 500
+/// How many of an open region are kept.
+priv const KEPT: u64 = 14
+priv fn Scene.keep(mut s: Scene) {
+    for i in s.kept { s.is_kept[i.to_u64()] = false }
+    s.kept = if s.opened is .Some(r) { s.members(r, KEPT) } else { [] }
+    for i in s.kept { s.is_kept[i.to_u64()] = true }
+    s.shelves = []
+}
+/// The projects of a region that the filters let through, most stars first, at most so many.
+pub fn Scene.members(s: Scene, r: u32, most: u64) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for i in s.order {
+        if out.len() >= most { break }
+        let home = s.atlas.home[i.to_u64()]
+        if home != NOBODY && s.shown[i.to_u64()] && (home == r || s.atlas.whole_of(home) == r) { out.push(i) }
+    }
+    out
+}
+/// Opens a region, or closes the one that is.
+pub fn open(mut s: Scene, r: Option<u32>) {
+    if s.opened == r { return }
+    s.opened = r
+    s.keep()
 }
 priv fn Scene.out_at(s: Scene, x: f32, y: f32) -> f32 {
     std.f32.hypot((x - s.heart.left) / s.heart.wide * 2.0 - 1.0, (y - s.heart.top) / s.heart.high * 2.0 - 1.0)
@@ -142,7 +210,7 @@ pub fn show(mut s: Scene, move shown: Vec<bool>) {
     if shown.len() != s.atlas.len() || shown == s.shown { return }
     s.shown = move shown
     s.bodies = bodies(s.atlas, s.shown, s.full)
-    s.shelves = []
+    s.count()
     if s.hover is .Some(i) && !s.shown[i.to_u64()] { s.hover = .None }
 }
 
@@ -223,6 +291,19 @@ pub fn see_project(mut s: Scene, i: u32) {
 pub fn see_all(mut s: Scene, all: Vec<u32>) { s.see(all, 1.0, 12.0, .None) }
 pub fn see_region(mut s: Scene, r: u32) {
     if r.to_u64() >= s.atlas.regions.len() { return }
+    let all = s.members(r, u64.MAX)
+    if !all.is_empty() {
+        // What lies far off from the others doesn't count: from the tenth to the ninetieth of a hundred, and some room.
+        let (xs, ys) = ([s.atlas.xs[i.to_u64()] for i in all], [s.atlas.ys[i.to_u64()] for i in all])
+        xs.sort_by_key { x => (x * 16.0).to_i64() }
+        ys.sort_by_key { y => (y * 16.0).to_i64() }
+        let (low, high) = (all.len() / 10, all.len() - 1 - all.len() / 10)
+        let across = std.f32.max(1.0, xs[high] - xs[low]) * 1.5
+        let down = std.f32.max(1.0, ys[high] - ys[low]) * 1.5
+        let zoom = std.f32.clamp(std.f32.min(s.wide * 0.8 / across, s.high * 0.8 / down), s.least() * 1.9, s.least() * 10.0)
+        s.fly(Camera { x: (xs[low] + xs[high]) / 2.0, y: (ys[low] + ys[high]) / 2.0, zoom })
+        return
+    }
     let to = s.atlas.regions[r.to_u64()]
     s.fly(Camera { x: to.x, y: to.y, zoom: s.least() * (if to.level == 0 { 3.4 } else { 7.0 }) })
 }
@@ -280,6 +361,13 @@ pub fn down(mut s: Scene, x: f32, y: f32) {
     s.flight = .None
     s.stop()
 }
+/// The picture has moved in the window under what is held down: what was told by then is put right.
+pub fn shifted(mut s: Scene, dx: f32, dy: f32) {
+    for f in mut s.fingers { f = Spot { x: f.x + dx, y: f.y + dy } }
+    s.begun = Spot { x: s.begun.x + dx, y: s.begun.y + dy }
+}
+/// Whether something is picked, and the rest is dim.
+pub fn Scene.lit_up(s: Scene) -> bool { s.any_lit }
 pub fn Scene.held_down(s: Scene) -> bool { !s.fingers.is_empty() }
 /// Whether what is down now drags the map.
 pub fn Scene.dragging(s: Scene) -> bool { !s.fingers.is_empty() && s.strayed }

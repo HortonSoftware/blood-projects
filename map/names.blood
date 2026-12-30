@@ -18,34 +18,86 @@ pub struct Name {
     pub top: f32
     pub wide: f32
     pub high: f32
+    /// For a region: which of SIZES, and whether only the first half of its name is written.
+    pub size: u8 = 0
+    pub short: bool = false
 }
 
-/// How wide a letter is, in pixels, in names of projects and of regions: the page draws them in that size. No name is longer than LONGEST letters.
+/// How wide a letter is, in pixels, in names of projects: the page draws them in that size. No name is longer than LONGEST letters.
 pub const LETTER: f32 = 7.9
-pub const REGION_LETTER: f32 = 10.5
-pub const PART_LETTER: f32 = 7.6
 pub const LONGEST: u8 = 26
+/// Of a name of a region: how wide a letter and how high a line is, and how large the page writes it.
+pub const SIZES: [(f32, f32, f32); 4] = [(10.53, 22.0, 20.0), (8.95, 19.0, 17.0), (7.64, 17.0, 14.5), (6.58, 14.0, 12.5)]
 
-/// The name of a region in the lines it is written in: a long one breaks before its "and".
-pub fn lines(name: str) -> Vec<str> {
-    let cut = name.find(" and ") ?? 0
-    if name.len() > 15 && cut > 0 { return [name[0..cut].clone(), name[cut + 1..].clone()] }
-    [name.clone()]
+/// The name of a region in the lines it is written in: a long one breaks where both lines come out most alike. `short` leaves out what follows "and".
+pub fn lines(name: str, short: bool) -> Vec<str> {
+    let and = name.find(" and ") ?? 0
+    let text = if short && and > 0 { name[0..and].clone() } else { name.clone() }
+    if text.len() <= 11 { return [text] }
+    let cut: u64 = 0
+    for i in 1..text.len() {
+        if text.byte(i) != ' ' { continue }
+        if cut == 0 || std.num.max(i, text.len() - i) < std.num.max(cut, text.len() - cut) { cut = i }
+    }
+    if cut == 0 { return [text] }
+    let first = text[0..cut].clone()
+    let second = text[cut + 1..].clone()
+    [first, second]
 }
 /// On a phone the names of the regions are smaller, so that more of them fit.
 pub fn Scene.narrow(s: Scene) -> bool { s.wide < 600.0 }
-pub fn Scene.region_letter(s: Scene) -> f32 { if s.narrow() { PART_LETTER } else { REGION_LETTER } }
-/// How wide and how high that is.
-priv fn Scene.box_of(s: Scene, r: Region) -> (f32, f32) {
-    let all = lines(r.name)
+/// How wide and how high a name is.
+priv fn box_of(name: str, size: u8, short: bool) -> (f32, f32) {
+    let all = lines(name, short)
     let most: u64 = 0
     for l in all { most = std.num.max(most, l.len()) }
-    let (letter, line) = if r.level == 0 { (s.region_letter(), if s.narrow() { 17.0 } else { 22.0f32 }) } else { (PART_LETTER, 17.0f32) }
-    (most.to_f32() * letter, all.len().to_f32() * line)
+    (most.to_f32() * SIZES[size.to_u64()].0, all.len().to_f32() * SIZES[size.to_u64()].1)
 }
 
+/// The name of a region at a place of the map, moved by so many pixels.
+@derive(Copy)
+priv struct Sign { of: u32, x: f32, y: f32, dx: f32, dy: f32, size: u8, short: bool }
 /// The names for one degree of nearness.
-priv struct Shelf { step: i64, projects: Vec<u32>, regions: Vec<(u32, f32)> }
+priv struct Shelf { step: i64, projects: Vec<u32>, regions: Vec<Sign> }
+
+/// Whether a box lies wholly on the body of its region; or else, `loose`, on none that is another's.
+priv fn Scene.fits(s: Scene, r: u32, x: f32, y: f32, wide: f32, high: f32, zoom: f32, loose: bool) -> bool {
+    if whose(s.bodies, x, y) != r { return false }
+    for (u, v) in [(-0.5f32, -0.5f32), (0.0, -0.5), (0.5, -0.5), (-0.5, 0.0), (0.5, 0.0), (-0.5, 0.5), (0.0, 0.5), (0.5, 0.5), (-0.25, -0.5), (0.25, 0.5), (0.25, -0.5), (-0.25, 0.5)] {
+        let there = whose(s.bodies, x + u * wide / zoom, y + v * high / zoom)
+        if there != r && !(loose && there == NOBODY) { return false }
+    }
+    true
+}
+/// Whether a region is one of those that are named far away: a big one, or one of the smaller ones in a big one that has no name.
+pub fn Scene.leads(s: Scene, r: u32) -> bool {
+    let a = s.atlas
+    a.regions[r.to_u64()].name != "" && s.counts[r.to_u64()] > 0 && (a.regions[r.to_u64()].level == 0 || a.regions[a.whole_of(r).to_u64()].name == "")
+}
+/// Puts the name of such a region where it fits best: large before small, whole before short, in the middle before beside it.
+priv fn Scene.sign(s: Scene, r: u32, zoom: f32, mut t: Taken) -> Option<Sign> {
+    let (x, y) = s.spots[r.to_u64()] ?? return .None
+    let name = s.atlas.regions[r.to_u64()].name
+    let two = name.contains(" and ")
+    for loose in [false, true] {
+        // A small one that stands for its big one has a name where there is room, and else none.
+        if loose && s.atlas.regions[r.to_u64()].level != 0 { break }
+        for short in [false, true] {
+            if short && !two { continue }
+            // Where it doesn't fit in any case it is written small.
+            let sizes: [u8; 3] = if s.narrow() { [2, 3, 3] } else if loose { [2, 2, 2] } else { [0, 1, 2] }
+            for size in sizes {
+                let (wide, high) = box_of(name, size, short)
+                for (dx, dy) in [(0.0f32, 0.0f32), (0.0, -12.0), (0.0, 12.0), (-14.0, 0.0), (14.0, 0.0), (0.0, -26.0), (0.0, 26.0), (-28.0, -8.0), (28.0, -8.0), (-28.0, 12.0), (28.0, 12.0), (0.0, -44.0), (0.0, 44.0)] {
+                    if !s.fits(s.atlas.whole_of(r), x + dx / zoom, y + dy / zoom, wide + 6.0, high, zoom, loose) { continue }
+                    let (mx, my) = (x * zoom + dx, y * zoom + dy)
+                    if t.take(mx - wide / 2.0 - 5.0, my - high / 2.0 - 2.0, mx + wide / 2.0 + 5.0, my + high / 2.0 + 2.0) { return .Some(Sign { of: r, x, y, dx, dy, size, short }) }
+                }
+            }
+        }
+    }
+    .None
+}
 
 /// Boxes that are taken, found by squares of 120 by 24 pixels.
 priv struct Taken { across: i64, down: i64, first: Vec<u32>, next: Vec<u32>, box: Vec<(f32, f32, f32, f32)> }
@@ -95,35 +147,33 @@ priv fn Scene.shelf(mut s: Scene) -> u64 {
     let zoom = s.least() * least
     let t = taken(s.atlas.wide * zoom, s.atlas.high * zoom)
     let shelf = Shelf { step, projects: [], regions: [] }
-    for level in 0..2u8 {
-        if (if level == 0 { least > 5.0 } else { least < 1.9 || least > 15.0 }) { continue }
-        for r in 0..s.atlas.regions.len() {
-            let it = s.atlas.regions[r]
-            if it.level != level { continue }
-            // Hardly anything of it is left by the filters.
-            if level == 0 && s.bodies.tops[r] < s.full[r] * 0.2 { continue }
-            let (wide, high) = s.box_of(it)
-            let (half, tall) = (wide / 2.0, high / 2.0)
+    let all = [i.to_u32() for i in 0..s.atlas.regions.len() if s.atlas.regions[i].name != "" && s.counts[i] > 0]
+    // The largest first: they are what one looks for.
+    all.sort_by_key { r => u32.MAX - s.counts[r.to_u64()] }
+    // With a handful left each is named itself.
+    if least <= 5.0 && !s.few { for r in all { if s.leads(r) && (s.atlas.regions[r.to_u64()].level == 0 || least < 1.9) { if s.sign(r, zoom, mut t) is .Some(sign) { shelf.regions.push(sign) } } } }
+    for i in s.kept { if t.take(s.atlas.xs[i.to_u64()] * zoom - 7.0, s.atlas.ys[i.to_u64()] * zoom - 11.0, s.atlas.xs[i.to_u64()] * zoom + 14.0 + s.width_of(i), s.atlas.ys[i.to_u64()] * zoom + 11.0) { shelf.projects.push(i) } }
+    if least >= 1.9 && least <= 15.0 && !s.few {
+        for r in all {
+            let it = s.atlas.regions[r.to_u64()]
+            if it.level == 0 { continue }
             let (x, y) = (it.x * zoom, it.y * zoom)
-            // In its middle, or else a little above or below.
-            for off in [0.0f32, -26.0, 26.0, -46.0, 46.0] {
-                // Never on the body of another.
-                let there = if level == 0 && off != 0.0 { whose(s.ground, it.x, it.y + off / zoom) } else { NOBODY }
-                if there != NOBODY && there != r.to_u32() { continue }
-                if t.take(x - half - 8.0, y + off - tall - 4.0, x + half + 8.0, y + off + tall + 4.0) {
-                    shelf.regions.push((r.to_u32(), off))
+            for (short, dy) in [(false, 0.0f32), (false, -24.0), (false, 24.0), (true, 0.0), (true, -40.0), (true, 40.0)] {
+                let (wide, high) = box_of(it.name, 2, short)
+                if t.take(x - wide / 2.0 - 8.0, y + dy - high / 2.0 - 4.0, x + wide / 2.0 + 8.0, y + dy + high / 2.0 + 4.0) {
+                    shelf.regions.push(Sign { of: r, x: it.x, y: it.y, dx: 0.0, dy, size: 2, short })
                     break
                 }
             }
         }
     }
     // Far away only what many know has a name.
-    let least_size: u8 = if least < 1.3 { 4 } else if least < 2.7 { 3 } else if least < 5.5 { 2 } else if least < 9.0 { 1 } else { 0 }
-    let (wide, high) = if least < 5.5 { (26.0f32, 12.0f32) } else { (14.0f32, 5.0f32) }
+    let least_size: u8 = if least < 1.3 { 4 } else if least < 1.9 { 3 } else if least < 2.7 { 2 } else if least < 5.5 { 1 } else { 0 }
+    let (wide, high) = if least < 5.5 { (26.0f32, 10.0f32) } else { (14.0f32, 5.0f32) }
     for i in s.order {
         let p = i.to_u64()
-        if s.size[p] < least_size { break }
-        if !s.shown[p] { continue }
+        if s.size[p] < least_size && !s.few { break }
+        if !s.shown[p] || s.is_kept[p] || !s.drawn(p, least) { continue }
         let (x, y) = (s.atlas.xs[p] * zoom, s.atlas.ys[p] * zoom)
         if t.take(x - 7.0, y - 10.0 - high, x + 12.0 + s.width_of(i) + wide, y + 10.0 + high) { shelf.projects.push(i) }
     }
@@ -137,34 +187,23 @@ fn Scene.name_all(mut s: Scene) {
     let near = s.near()
     if s.any_lit { s.name_lit(mut out) } else {
         let at = s.shelf()
-        for r in s.shelves[at].regions { s.name_region(r.0, r.1, mut out) }
+        for r in s.shelves[at].regions { s.name_region(r, mut out) }
         for i in s.shelves[at].projects { s.name_project(i, NAME, near, mut out) }
     }
-    if s.hover is .Some(i) {
-        // The one under the pointer goes over the others.
-        let there = for n in out { if n.of == i && n.style < REGION { break true } } else { false }
-        if !there {
-            let one: Vec<Name> = []
-            s.name_project(i, STRONG, near, mut one)
-            for n in one {
-                out.retain { o => o.left > n.left + n.wide + 6.0 || o.left + o.wide < n.left - 6.0 || o.top > n.top + n.high || o.top + o.high < n.top }
-                out.push(n)
-            }
-        }
-        for n in mut out { if n.of == i && n.style == NAME { n.style = STRONG } }
-    }
+    // The one under the pointer has its name in a block of its own, which the page draws.
+    if s.hover is .Some(i) { for n in mut out { if n.of == i && n.style == NAME { n.style = STRONG } } }
     s.names = out
 }
 
 /// The buttons stand at the bottom right, or along the whole bottom of a narrow picture. No name goes there.
 priv fn Scene.under_buttons(s: Scene, right: f32, low: f32) -> bool { low > s.high - 56.0 && (s.narrow() || right > s.wide - 236.0) }
-priv fn Scene.name_region(s: Scene, r: u32, off: f32, mut out: Vec<Name>) {
-    let it = s.atlas.regions[r.to_u64()]
-    let (wide, high) = s.box_of(it)
-    let (x, y) = s.dot_of(it.x, it.y)
-    let (left, top) = (std.f32.round(x - wide / 2.0), std.f32.round(y + off - high / 2.0))
+priv fn Scene.name_region(s: Scene, n: Sign, mut out: Vec<Name>) {
+    let it = s.atlas.regions[n.of.to_u64()]
+    let (wide, high) = box_of(it.name, n.size, n.short)
+    let (x, y) = s.dot_of(n.x, n.y)
+    let (left, top) = (std.f32.round(x + n.dx - wide / 2.0), std.f32.round(y + n.dy - high / 2.0))
     if left < 6.0 || top < 6.0 || left + wide > s.wide - 6.0 || top + high > s.high - 6.0 || s.under_buttons(left + wide, top + high) { return }
-    out.push(Name { of: r, style: if it.level == 0 { REGION } else { PART }, left, top, wide, high })
+    out.push(Name { of: n.of, style: if it.level == 0 { REGION } else { PART }, left, top, wide, high, size: n.size, short: n.short })
 }
 priv fn Scene.name_project(s: Scene, i: u32, style: u8, near: f32, mut out: Vec<Name>) {
     let p = i.to_u64()
@@ -186,7 +225,10 @@ priv fn Scene.name_lit(s: Scene, mut out: Vec<Name>) {
     let wanted: Vec<(u32, u8)> = []
     if s.gap is .Some(g) && g.to_u64() < s.atlas.gaps.len() {
         let it = s.atlas.gaps[g.to_u64()]
-        for r in [it.a, it.b] { s.name_region(r, 0.0, mut out) }
+        for r in [it.a, it.b] {
+            let there = s.atlas.regions[r.to_u64()]
+            if there.name != "" { s.name_region(Sign { of: r, x: there.x, y: there.y, dx: 0.0, dy: 0.0, size: if s.narrow() { 2 } else { 0 }, short: false }, mut out) }
+        }
         for i in it.near { wanted.push((i, STRONG)) }
     }
     for i in s.picks { wanted.push((i, CHOSEN)) }
@@ -197,7 +239,6 @@ priv fn Scene.name_lit(s: Scene, mut out: Vec<Name>) {
     }
     for w in wanted {
         if out.len() > 60 { break }
-        if w.1 != CHOSEN && !s.shown[w.0.to_u64()] { continue }
         let one: Vec<Name> = []
         s.name_project(w.0, w.1, near, mut one)
         for n in one {

@@ -52,17 +52,21 @@ priv fn intro(s: State, mut v: web.View<Msg>) {
             v.span(class: "stamp") { v => v.text("Blood") }
             v.text(",")
         }
-        v.span(class: "one") { v => v.text("a new programming language.") }
         v.span(id: "tally", class: "one") { v =>
+            // A phone has no room for all of it.
+            v.span(class: "more") { v => v.text("a new language. ") }
             if s.phase != .Ready { return }
-            v.text("${grouped(s.mostly)} of them are ")
+            v.text("${grouped(s.mostly)} ")
+            v.span(class: "more") { v => v.text("are ") }
             v.span(class: "stamp") { v => v.text("mostly Blood") }
             v.text(".")
         }
     }
     v.p(class: "whose") { v =>
-        v.span { v => v.text("unofficial.") }
-        v.text(" not made by Anomaly, the makers of Blood.")
+        v.span(class: "hot") { v => v.text("unofficial.") }
+        v.text(" not by ")
+        v.span(class: "more") { v => v.text("Anomaly, ") }
+        v.text("the makers of Blood.")
     }
 }
 
@@ -104,6 +108,7 @@ priv fn kind(s: State, i: u64, class: str, mut v: web.View<Msg>) {
 priv fn bar(s: State, mut v: web.View<Msg>) {
     // Seen once the introduction above it has scrolled away.
     v.span(class: "mark", decorative: true) { v => v.span(class: "stamp") { v => v.text("Built with Blood") } }
+    views(s, mut v)
     v.label(class: "search") { v =>
         v.span(class: "hidden") { v => v.text("Search names, descriptions and topics") }
         v.el("input", key: "q", id: "q") { v =>
@@ -114,7 +119,7 @@ priv fn bar(s: State, mut v: web.View<Msg>) {
             v.attr("enterkeyhint", "search")
             v.value(s.typed)
             v.on(web.INPUT) { e => .Some(.Typed(e.value.clone())) }
-            v.on(web.KEY_DOWN) { e => if e.key == "Enter" { .Some(.Map(.First)) } else { .None } }
+            v.on(web.KEY_DOWN) { e => if e.key == "Enter" { .Some(.Map(.First)) } else if e.key == "Escape" { .Some(.Map(.Leave_search)) } else { .None } }
         }
     }
     v.el("button", key: "open", id: "open-filters", class: if s.sheet == .Away { "" } else { "held" }) { v =>
@@ -125,6 +130,10 @@ priv fn bar(s: State, mut v: web.View<Msg>) {
         v.on(web.FOCUS_IN) { _ => .Some(.SheetGone) }
         v.text("Filters")
         v.span(id: "active-count") { v => if s.pick.filters() > 0 { v.text(" (${s.pick.filters()})") } }
+    }
+    if !s.chart.list {
+        types(s, mut v)
+        return
     }
     v.label(class: "sort") { v =>
         v.span { v => v.text("Sort by") }
@@ -149,17 +158,7 @@ priv const NOT_FOUND: str = "No project matches this search."
 priv fn only_search(p: Pick) -> bool { p.q != "" && p.kinds.is_empty() && p.filters() == 0 }
 
 priv fn list(s: State, mut v: web.View<Msg>) {
-    v.div(class: "found") { v =>
-        v.p(id: "found", class: if s.phase == .Ready { "stamp" } else { "" }) { v =>
-            v.text(match s.phase { .Loading => "Loading projects", .Failed => FAILED, .Ready => count_of(s.found.shown.len(), "project") })
-        }
-        if s.phase == .Ready { v.p(class: "day") { v => v.text("as of ${long_date(s.data.taken)}") } }
-        v.el("button", key: "clear", id: "clear", hidden: !s.pick.any()) { v =>
-            v.attr("type", "button")
-            v.on_click(.Clear)
-            v.text(if only_search(s.pick) { "Clear search" } else { "Clear filters" })
-        }
-    }
+    tally(s, "found", "clear", mut v)
     if s.sheet == .Away { said(s, mut v) }
     // The key keeps this the same list when the status goes to the sheet and comes back. Without it the rows come back empty.
     v.ul(key: "list", id: "list") { v =>
@@ -174,6 +173,20 @@ priv fn list(s: State, mut v: web.View<Msg>) {
         v.attr("type", "button")
         v.on_click(.More)
         v.text("Show more")
+    }
+}
+/// How many are left, as a stamp, and the way back to all of them.
+fn tally(s: State, id: str, clear: str, mut v: web.View<Msg>) {
+    v.div(class: "found") { v =>
+        v.p(id: id, class: if s.phase == .Ready { "stamp" } else { "" }) { v =>
+            v.text(match s.phase { .Loading => "Loading projects", .Failed => FAILED, .Ready => count_of(s.found.shown.len(), "project") })
+        }
+        if s.phase == .Ready { v.p(class: "day") { v => v.text("as of ${long_date(s.data.taken)}") } }
+        v.el("button", key: "clear", id: clear, class: "clear", hidden: !s.pick.any()) { v =>
+            v.attr("type", "button")
+            v.on_click(.Clear)
+            v.text(if only_search(s.pick) { "Clear search" } else { "Clear filters" })
+        }
     }
 }
 /// What a screen reader says after a change. While the sheet is open it stands in there, for the rest of the page is out of reach.

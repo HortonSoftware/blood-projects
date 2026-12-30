@@ -1,28 +1,21 @@
-/* The view with the map. It takes its colours and its letters from page.css. */
-.views { display: flex; gap: 2.4ch; max-width: calc(1200px + 2 * var(--gutter)); margin: 22px auto 0; padding-inline: var(--gutter) }
-.views button, .tabs button { position: relative; padding: 2px 0 6px; color: var(--quiet); font: 500 18px/1.4 var(--head); letter-spacing: .04em; text-transform: uppercase; white-space: nowrap }
-.views button::after, .tabs button::after { content: ""; position: absolute; inset: auto 0 0; height: 1px; background: var(--guide) }
-:is(.views, .tabs) button:hover { color: var(--ink) }
-:is(.views, .tabs) .on { color: #fff }
+/* The view with the map. Its colours, its letters, its stamps and the row with the search are those of page.css. */
+
+/* ---- the two views, as tabs before the search: there they stay while the page scrolls ---- */
+.views, .tabs { display: flex; gap: 2ch }
+.views { flex: none; margin-right: 32px }
+:is(.views, .tabs) button { position: relative; padding: 2px 0 6px; color: var(--quiet); font: 500 17px/1.4 var(--head); letter-spacing: .04em; text-transform: uppercase; white-space: nowrap }
+:is(.views, .tabs) button::after { content: ""; position: absolute; inset: auto 0 0; height: 1px; background: var(--guide) }
+:is(.views, .tabs) button:hover, :is(.views, .tabs) .on { color: var(--ink) }
 :is(.views, .tabs) .on::after { height: 3px; bottom: -1px; background: var(--red); filter: url(#ink-line) }
+.page:has(.mapped) #open-filters { display: block }
+#type { max-width: 21ch }
 
-/* With the map the head is one line: the map is what the page is for. */
-.page:has(.mapped) { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; max-width: 1760px; margin-inline: auto }
-.page:has(.mapped) > * { grid-column: 1 / -1 }
-.page:has(.mapped) > .top { grid-column: 1; width: 100%; max-width: none; margin: 0; padding-top: 24px }
-.page:has(.mapped) > .views { grid-column: 2; margin: 0 }
-.page:has(.mapped) h1 { font-size: clamp(34px, 3.4vw, 48px) }
-.page:has(.mapped) #tally { margin-top: .3em }
-.mapped { width: 100%; max-width: none }
-.mapped .bar { position: static; height: 58px; margin: 0; padding-bottom: 10px; background: none }
-.mapped .sort { display: none }
-.mapped .search { flex: 0 1 460px; margin-right: auto }
-.mapped #open-filters { display: block }
-#type { max-width: 30ch }
-
-.chart { display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 0 36px; height: max(460px, calc(100dvh - 190px)) }
-.frame { grid-area: 1 / 2; position: relative; margin-right: calc(-1 * var(--gutter)); min-height: 0 }
-#map { position: absolute; inset: 0; overflow: hidden; cursor: grab; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; touch-action: pan-y; outline-offset: -3px }
+/* ---- the map: beside its column, out to the edge of the window, and once scrolled to as high as the window has room for ---- */
+.mapped { display: grid; grid-template-columns: 280px minmax(0, 1fr); gap: 0 37px; height: max(420px, calc(100dvh - var(--bar) - 18px)); margin-top: 12px }
+/* A choice in the column brings the map wholly into sight. */
+@media (prefers-reduced-motion: no-preference) { :root:has(.mapped) { scroll-behavior: smooth } }
+.frame { grid-area: 1 / 2; position: relative; min-height: 0; margin-right: calc((var(--wide) - 100vw) / 2) }
+#map { position: absolute; inset: 0; overflow: hidden; cursor: grab; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; touch-action: pan-y; outline-offset: -3px; scroll-margin-block: 0 2px }
 #map.over { cursor: pointer }
 #map.drags { cursor: grabbing }
 /* While a mouse drags, the whole window is the map: it may leave the picture and come back. The cover is always there, since Safari paints the page anew when it comes and goes. */
@@ -31,19 +24,26 @@
 #dots, #names { position: absolute; left: 0; top: 0; pointer-events: none }
 #dots { transform: scale(2); transform-origin: 0 0; image-rendering: pixelated }
 #names { width: 100%; height: 100% }
-.wait { position: absolute; inset: 40% 0 auto; text-align: center; color: var(--quiet) }
+/* The introduction goes as the map comes, and leaves the name of the page in the row with the search. */
+@keyframes gone { to { opacity: 0; visibility: hidden } }
+@supports (animation-timeline: scroll(root)) { @media (min-width: 60.01rem) { .page:has(.mapped) .intro { animation: gone linear both; animation-timeline: scroll(root); animation-range: 80px 220px } } }
+.wait { position: absolute; inset: 30% 0 auto; text-align: center; color: var(--quiet) }
 
 /* A long empty way that a wheel scrolls. The animation makes its length the width of .turned-by, and that is measured. It starts in the middle. */
-.wheel { position: absolute; inset: 0; overflow: hidden; scrollbar-width: none; overscroll-behavior: contain; overflow-anchor: none }
+.wheel { position: absolute; inset: 0; overflow: clip; scrollbar-width: none; overflow-anchor: none; outline: none }
 .wheel::-webkit-scrollbar { display: none }
 .way { position: relative; height: 2000000px }
 .start { position: absolute; top: 1000000px; width: 1px; height: 1px; scroll-snap-align: start }
 .clip { position: sticky; top: 0; width: 1px; height: 1px; overflow: hidden }
 .turned-by { width: 0; height: 1px }
 @keyframes turned { from { width: 0 } to { width: 200000px } }
+/* Until the whole map is in sight a wheel over it scrolls the page, which brings it there; from then on it zooms. Where a browser can't do this, it always scrolls the page, and the buttons zoom. */
+@keyframes in-sight { from { pointer-events: none } 0.01%, to { pointer-events: auto } }
 @supports (animation-timeline: --turned) {
   @media (hover: hover) {
-    .wheel { overflow: hidden scroll; scroll-snap-type: y mandatory; scroll-timeline: --turned y }
+    .wheel { overflow: hidden scroll; overscroll-behavior: contain; scroll-snap-type: y mandatory; scroll-timeline: --turned y; animation: in-sight linear both; animation-timeline: --frame; animation-range: contain 0% contain 100% }
+    .frame { view-timeline: --frame block }
+    .frame.full .wheel { animation: none }
     .wheel.go { scroll-snap-type: none }
     .turned-by { animation: turned linear both; animation-timeline: --turned }
   }
@@ -54,71 +54,96 @@
 @media (min-resolution: 1.7dppx) { .sharp { width: 20px } }
 @media (min-resolution: 2.6dppx) { .sharp { width: 30px } }
 
-.zoom { position: absolute; right: var(--gutter); bottom: 16px; display: flex; align-items: center; gap: 1.6ch; font: 500 15px/1 var(--head); letter-spacing: .03em }
-.zoom button { height: 32px; padding: 0 1ch; background: var(--ground); color: var(--quiet) }
-.zoom button:hover { color: #fff }
-.zoom .in, .zoom .out { width: 32px; border: 1px solid var(--guide); background: var(--ground); color: var(--ink); font-size: 20px }
-.zoom .in:hover, .zoom .out:hover { border-color: var(--red) }
+.zoom { position: absolute; right: 24px; bottom: 16px; display: flex; gap: 2px; font: 500 15px/1 var(--head); letter-spacing: .03em }
+.zoom button { height: 38px; padding: 0 1.4ch; background: var(--panel); color: var(--quiet) }
+.zoom button:hover, .zoom button:focus-visible { background: var(--red); color: var(--cut) }
+.zoom .in, .zoom .out { width: 38px; padding: 0; color: var(--ink); font-size: 20px }
 .zoom .full { display: none }
 
 /* ---- the column ---- */
-#panel { grid-area: 1 / 1; min-height: 0; overflow: hidden auto; scrollbar-width: none; padding: 8px 6px 40px; margin-left: -6px; outline: none; scroll-padding-block: 48px }
-#panel h2 { font: 500 26px/1.2 var(--head); letter-spacing: .02em; color: var(--ink); overflow-wrap: anywhere }
-#panel h2:not(.title) { text-transform: uppercase; margin-bottom: 10px }
-#panel h2 .owner { display: block; font-size: 16px }
-#panel h3 { margin-bottom: 6px; font: 500 16px/1.3 var(--head); letter-spacing: .04em; text-transform: uppercase; color: var(--ink) }
-#panel .about { margin-top: 10px }
-#panel .meta { margin-top: 8px; color: var(--quiet); font-size: 14px }
-.tabs { display: flex; gap: 2ch; margin-bottom: 14px }
-.tabs button { font-size: 16px }
-.acts { display: flex; flex-wrap: wrap; gap: 4px 2.2ch; margin-top: 12px; font: 500 16px/1.5 var(--head); letter-spacing: .01em }
+#panel { grid-area: 1 / 1; min-height: 0; overflow: hidden auto; scrollbar-width: none; padding: 6px 8px 48px; margin-inline: -8px; outline: none; scroll-padding-block: 48px; overflow-wrap: anywhere }
+#panel .found { margin-bottom: 16px }
+#panel .found .stamp { --worn: 0; padding: 0 .55ch; font: 700 19px/31px var(--text); letter-spacing: .04em }
+#panel .day { flex: 1 0 100%; font-size: 14px }
+#panel h2, #panel h3 { font: 500 19px/1.3 var(--head); letter-spacing: .04em; text-transform: uppercase; color: var(--title) }
+#panel h3 { font-size: 17px; margin-bottom: 6px }
+#panel h2 { margin-bottom: 8px }
+#panel .title { margin-bottom: 0; font-size: 25px; line-height: 1.2; letter-spacing: .02em; text-transform: none }
+#panel .title .owner { display: block; font-size: 16px }
+#panel .place { font-size: 25px; line-height: 1.2; margin-bottom: 12px }
+#panel .about { margin-top: 8px; color: var(--body) }
+#panel .meta, .words { margin-top: 8px; color: var(--quieter); font-size: 14px }
+.tabs { margin-bottom: 10px }
+.acts { display: flex; flex-wrap: wrap; gap: 4px 2.4ch; margin-top: 10px }
 .acts a, .act { color: var(--hot) }
-.acts a:hover, .act:hover { color: #fff }
-.group { margin-top: 26px }
-.links li { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 0 1.6ch; padding: 3px 0 }
-.to { min-width: 0; text-align: left; color: var(--body); overflow-wrap: anywhere }
-.to:hover, .to:hover .owner { color: var(--hot) }
-.beside { color: var(--quieter); font-size: 13px }
-.regions .to { font: 500 15.5px/1.5 var(--head); letter-spacing: .01em }
+.group { margin-top: 28px }
+.links li { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 0 1.6ch; padding: 2px 0 }
+.to { min-width: 0; text-align: left; color: var(--body) }
+.to:is(:hover, :focus-visible) .owner { color: inherit }
+.beside { color: var(--quieter); font-size: 14px }
 .regions li { flex-wrap: nowrap }
-.group .beside { flex-basis: 100% }
+.group.fact .beside, .group.guess .beside { flex-basis: 100% }
+/* What a project says of itself, in two lines at most. */
+.links.told li { padding: 6px 0 }
+.says { flex: 1 0 100%; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; color: var(--quieter); font-size: 14px; line-height: 1.5 }
+.picks li { position: relative; padding-right: 3ch }
+.picks .act { position: absolute; top: 4px; right: 0; width: 2.4ch; font-size: 18px }
 /* The stroke of a fact is whole, that of a guess is dotted: as their lines on the map. */
-.group:is(.fact, .guess) h3::before, .group p:is(.fact, .guess)::before { content: ""; display: inline-block; width: 26px; height: 2px; margin-right: 1.2ch; vertical-align: .28em; background: var(--ink) }
-.group.guess h3::before, .group p.guess::before { background: repeating-linear-gradient(90deg, var(--hot) 0 4px, transparent 4px 8px) }
-.note { margin-bottom: 8px; color: var(--ink) }
-.traits { margin-top: 4px }
+.group:is(.fact, .guess) h3::before { content: ""; display: inline-block; width: 26px; height: 2px; margin-right: 1.2ch; vertical-align: .28em; background: var(--ink) }
+.group.guess h3::before { background: repeating-linear-gradient(90deg, var(--hot) 0 4px, transparent 4px 8px) }
+/* A way from one to the other: each step hangs on the one above it by its stroke. */
+.way:is(ul) { height: auto; margin-top: 12px }
+.way li { position: relative; display: block; padding: 0 0 2px 18px; --to: var(--ink) 0 100% }
+.way li:has(+ .guess) { --to: var(--hot) 0 4px, transparent 4px 8px }
+/* Down from its square goes the stroke to the next; above the square that is covered by the one that comes from before. */
+.way li:has(+ li)::before { content: ""; position: absolute; left: 4px; top: 0; bottom: 0; width: 2px; background: repeating-linear-gradient(var(--to)) }
+.way li:first-child::before { top: .75em }
+.way .why { position: relative; display: block; padding: 4px 0; color: var(--quieter); font-size: 13.5px; line-height: 1.5 }
+.way .why::before { content: ""; position: absolute; left: -14px; top: 0; bottom: -.9em; width: 2px; background: linear-gradient(var(--ink), var(--ink)) }
+.way .guess .why::before { background: repeating-linear-gradient(var(--hot) 0 4px, var(--ground) 4px 8px) }
+.way :is(.to, strong) { position: relative }
+.way :is(.to, strong)::before { content: ""; position: absolute; left: -16px; top: .5em; width: 6px; height: 6px; background: var(--ink) }
+.way strong { color: var(--ink) }
+.note { margin-bottom: 4px; color: var(--ink) }
+.note + .act { margin-bottom: 20px }
+.traits { margin-top: 4px; color: var(--quiet) }
 .traits span { color: var(--quieter); margin-right: 1ch }
-.gaps > li { padding: 10px 0; border-top: 1px solid var(--rule) }
-.gaps > li:first-child { border-top: 0; padding-top: 0 }
+.gaps > li { padding: 10px 0 }
+.gaps > li:first-child { padding-top: 0 }
 .gaps > li > button { text-align: left; color: var(--ink) }
 .gaps > li > button i { font-style: normal; color: var(--red) }
 .gaps > li > button:hover { color: var(--hot) }
 .gaps > li > p { color: var(--quieter); font-size: 14px }
-.gaps h3 { margin-top: 12px }
-.address span { font: 500 16px/1.3 var(--head); letter-spacing: .04em; text-transform: uppercase; color: var(--ink) }
-.address { display: block }
-.address input { display: block; width: 100%; height: 34px; border-bottom: 1px solid var(--edge); color: var(--ink); font-size: 14px }
+.copy .done, .copy[data-bw-copied] span:not(.done) { display: none }
+.copy[data-bw-copied] .done { display: inline; color: var(--ink) }
 @supports (animation-timeline: scroll(self)) {
   #panel { animation: more-a linear both, more-b linear both; animation-timeline: scroll(self); animation-range: 0 48px, calc(100% - 48px) 100%; mask-image: linear-gradient(transparent, #000 var(--more-a), #000 calc(100% - var(--more-b)), transparent) }
 }
 
+/* ---- narrower: the column stands under the map ---- */
 @media (max-width: 60rem) {
-  .page:has(.mapped) { display: block }
-  .page:has(.mapped) > .views { margin: 16px 0 0 }
-  .chart { display: block; height: auto }
-  .frame { height: clamp(320px, min(62svh, 100vw), 620px); margin-inline: calc(-1 * var(--gutter)) }
-  #panel { overflow: visible; margin-top: 14px; padding-bottom: 20px; animation: none; mask-image: none }
+  .mapped { display: block; height: auto; margin-top: 10px }
+  .frame { height: clamp(300px, min(58svh, 100vw), 640px); margin-inline: calc((var(--wide) - 100vw) / 2) }
+  #panel { overflow: visible; margin-top: 16px; padding-bottom: 20px; animation: none; mask-image: none }
+  .zoom { right: 16px; bottom: 10px }
   .zoom .full { display: block }
+  .regions { columns: 22ch; column-gap: 32px }
+  .regions li { break-inside: avoid }
 }
 @media (max-width: 44rem) {
-  .mapped .bar { height: auto; padding: 10px 0 12px; gap: 8px 20px }
-  .mapped .search { flex: 1 0 100%; margin: 0 }
-  .mapped .type { margin-left: auto; min-width: 0 }
-  #type { max-width: 22ch }
+  .views { order: 1; margin-right: 20px }
+  .views button { font-size: 16px }
+  .page:has(.mapped) #open-filters, #open-filters { order: 2 }
+  .sort { order: 3 }
+  .mapped { margin-top: 4px }
 }
-/* Over the whole screen every finger moves the map. */
+/* Over the whole screen every finger moves the map, and what is open is said along its bottom. */
 .frame.full { position: fixed; inset: 0; z-index: 20; height: auto; margin: 0; background: var(--ground) }
 .frame.full #map { touch-action: none }
-.page:has(.frame.full) { overflow: hidden }
-@media (pointer: coarse) { .zoom button { height: 40px } .zoom .in, .zoom .out { width: 40px } .links li { padding: 6px 0 } }
+.frame.full:has(.strip-of) .zoom { bottom: auto; top: 10px }
+:root:has(.frame.full) { overflow: hidden }
+.strip-of { position: absolute; inset: auto 0 0; padding: 14px 16px 16px; background: var(--panel) }
+.strip-of h2 { font: 500 20px/1.3 var(--head); color: var(--ink); overflow-wrap: anywhere }
+.strip-of p { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; color: var(--quiet); font-size: 14px }
+@media (pointer: coarse) { .zoom button { height: 42px } .zoom .in, .zoom .out { width: 42px } .links li { padding: 6px 0 } .way li { padding-block: 0 } .act, .acts a { padding-block: 4px } }
 @media (forced-colors: active) { :is(.views, .tabs) .on { outline: 2px solid Highlight } }

@@ -43,8 +43,8 @@ test "two that are compared say what they share, what one has, and what lies bet
     let c = after(mut s, .Map(.Choose(1)))
     assert gone(c) == "/blood-projects/?pick=ann/chess,bob/site"
     let page = html(s)
-    assert page.contains("They share") && page.contains("Only chess") && page.contains("site uses chess")
-    assert page.contains("cat/") && page.contains("${ADDRESS}?pick=ann/chess,bob/site")
+    assert page.contains("They share") && page.contains("Only chess") && page.contains("is used by")
+    assert page.contains("cat/") && page.contains("copy link")
     let c = after(mut s, .Map(.Remove(0)))
     assert gone(c) == "/blood-projects/?at=bob/site"
 }
@@ -55,17 +55,58 @@ test "an address opens what it names, and forgets what is unknown" {
     assert mapped("?at=no/body").address_now() == ""
     assert mapped("?kind=games&at=ann/chess").address_now() == "?kind=games&at=ann/chess"
     let s = mapped("?openings=boards/servers")
-    assert s.address_now() == "?openings=boards/servers" && html(s).contains("Closest to both")
+    assert s.address_now() == "?openings=boards/servers" && html(s).contains("only these do both:")
     // Back to an address without it.
     let _ = after(mut s, .Address("/blood-projects/"))
-    assert s.address_now() == "" && !html(s).contains("Closest to both")
+    assert s.address_now() == "" && !html(s).contains("only these do both:")
 }
 
 test "Enter in the search goes to the project that is called so" {
     let s = mapped("")
     let _ = after(mut s, .Typed("zebra"))
     let c = after(mut s, .Map(.First))
-    assert gone(c).ends_with("?q=zebra&at=cat/Zebra")
+    // The search has done its work: the map shows what is around the project again.
+    assert gone(c).ends_with("?at=cat/Zebra") && s.typed == ""
+}
+
+test "of several with one name none is picked for the visitor" {
+    let s = mapped("?also=forks,copies,barely")
+    let _ = after(mut s, .Typed("chess"))
+    let c = after(mut s, .Map(.First))
+    assert !gone(c).contains("at=")
+    let page = html(s)
+    assert page.contains("ann/") && page.contains("dan/")
+}
+
+test "a region has a column and an address, and its count is what the filters leave" {
+    let s = mapped("")
+    let c = after(mut s, .Map(.Region(0)))
+    assert gone(c) == "/blood-projects/?region=boards"
+    let page = html(s)
+    assert page.contains("all regions") && page.contains("A chess engine") && page.contains(">1 project<")
+    assert mapped("?region=boards").address_now() == "?region=boards" && mapped("?region=nowhere").address_now() == ""
+}
+
+test "Escape takes one step back at a time" {
+    let s = mapped("?region=boards")
+    let _ = after(mut s, .Map(.Choose(0)))
+    assert s.address_now() == "?at=ann/chess"
+    let _ = after(mut s, .Map(.Add))
+    assert s.chart.adding
+    let _ = after(mut s, .Map(.Back))
+    assert !s.chart.adding && s.address_now() == "?at=ann/chess"
+    let _ = after(mut s, .Map(.Back))
+    // The region it was found in is still open.
+    assert s.address_now() == "?region=boards"
+    let _ = after(mut s, .Map(.Back))
+    assert s.address_now() == ""
+}
+
+test "a row of the list leads to its place on the map" {
+    let s = mapped("?view=list")
+    assert html(s).contains("on the map")
+    let c = after(mut s, .Map(.Show(1)))
+    assert gone(c) == "/blood-projects/?at=bob/site" && s.chart.on_map()
 }
 
 test "a map that did not come, or belongs to another list, leaves the list" {

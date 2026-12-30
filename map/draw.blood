@@ -36,8 +36,8 @@ fn whose(b: Bodies, x: f32, y: f32) -> u32 {
     let c = b.cell(x, y)
     if c < b.tone.len() && b.tone[c] > EDGE { b.owner[c] } else { NOBODY }
 }
-/// The thickest place of a body.
-fn heart_of(b: Bodies, r: u32) -> (f32, f32) {
+/// The thickest place of a body, if it has any place.
+fn heart_of(b: Bodies, r: u32) -> Option<(f32, f32)> {
     let best: u64 = 0
     let most: f32 = 0.0
     for c in 0..b.tone.len() {
@@ -46,7 +46,8 @@ fn heart_of(b: Bodies, r: u32) -> (f32, f32) {
             best = c
         }
     }
-    (((best % b.across).to_f32() - 0.5) * b.side, ((best / b.across).to_f32() - 0.5) * b.side)
+    if most <= 0.0 { return .None }
+    .Some((((best % b.across).to_f32() - 0.5) * b.side, ((best / b.across).to_f32() - 0.5) * b.side))
 }
 
 /// `full` are the tops of the whole map: a few projects that are left do not look like a crowd.
@@ -79,7 +80,8 @@ priv fn bodies(a: Atlas, shown: Vec<bool>, full: Vec<f32>) -> Bodies {
         let top: f32 = 0.0
         for x in one { top = std.f32.max(top, x) }
         b.tops[r] = top
-        let most = std.f32.max(top, if r < full.len() { full[r] * 0.35 } else { 0.0 })
+        // But as long as there is one, there is a body to see.
+        let most = std.f32.max(top, if r < full.len() { std.f32.min(full[r] * 0.35, top * 5.0) } else { 0.0 })
         for c in 0..n {
             if one[c] <= 0.0 { continue }
             let t = std.f32.sqrt(one[c] / most)
@@ -128,8 +130,10 @@ fn Scene.dot_of(s: Scene, x: f32, y: f32) -> (f32, f32) {
 
 /// Whether a project has a dot of its own at this degree of nearness. The small ones come in one after the other.
 fn Scene.drawn(s: Scene, i: u64, near: f32) -> bool {
-    if s.lit[i] != PLAIN { return s.shown[i] || s.lit[i] == PICKED }
+    // What is picked, its neighbours and what lies between are there whatever the filters say. The two regions of an opening are only what the filters leave.
+    if s.lit[i] != PLAIN { return s.shown[i] || s.gap is .None || s.lit[i] == JOINED }
     if !s.shown[i] { return false }
+    if s.few || s.is_kept[i] { return true }
     let from: f32 = match s.size[i] { 0 => 2.0, 1 => 1.2, _ => return true }
     if near >= from * 2.4 { return true }
     let turn = ((i.to_u32().wrapping_mul(2_654_435_769) >> 24).to_f32()) / 256.0
@@ -139,7 +143,7 @@ priv const WIDE: [f32; 5] = [1.0, 1.5, 2.3, 3.6, 5.4]
 /// How many dots of the picture a project is wide.
 fn Scene.dots_wide(s: Scene, i: u64, near: f32) -> i64 {
     let grown = std.f32.clamp(std.f32.sqrt(near) * 0.74, 0.8, 4.0)
-    std.num.max(1, std.f32.round(WIDE[s.size[i].to_u64()] * grown).to_i64())
+    std.num.max(if s.few || s.is_kept[i] { 2 } else { 1 }, std.f32.round(WIDE[s.size[i].to_u64()] * grown).to_i64())
 }
 
 pub fn Scene.dots(s: Scene) -> (u32, u32) { (std.f32.ceil(s.wide / DOT).to_u32(), std.f32.ceil(s.high / DOT).to_u32()) }
@@ -176,6 +180,9 @@ priv fn Scene.paint_bodies(s: Scene, mut p: Sheet, near: f32) {
     let above: Vec<bool> = Vec.filled(p.wide.to_u64(), false)
     // Where the bodies are small their skins would be most of what one sees.
     let rim = if strength > 0.5 && !s.narrow() { DIM } else { DARK }
+    // The skin of the region under the pointer is bright, and that of the open one white.
+    let over = if s.any_lit { NOBODY } else { s.over ?? NOBODY }
+    let open = if s.opened is .Some(r) && !s.any_lit { s.atlas.whole_of(r) } else { NOBODY }
     for y in 0..p.high {
         let v = ((y + p.top).to_f32() + 0.5) * step + 0.5
         let row = (y * p.wide).to_u64()
@@ -186,6 +193,7 @@ priv fn Scene.paint_bodies(s: Scene, mut p: Sheet, near: f32) {
         }
         let r = v.to_u64()
         let down = v - r.to_f32()
+        let owner = b.owner[r * b.across..(r + 1) * b.across]
         let (one, two) = (b.tone[r * b.across..(r + 1) * b.across], b.tone[(r + 1) * b.across..(r + 2) * b.across])
         let before = false
         let u = (p.left.to_f32() + 0.5) * step + 0.5
@@ -205,7 +213,7 @@ priv fn Scene.paint_bodies(s: Scene, mut p: Sheet, near: f32) {
                     let over = (SCREEN[screen + ((x.to_i64() + p.left) & 7).to_u64()].to_f32() + 0.5) / 64.0
                     ink = (if tone - k.to_f32() > over { k + 1 } else { k }).to_u8()
                 }
-                if in_it != before || in_it != above[x] { ink = rim }
+                if in_it != before || in_it != above[x] { ink = if owner[c] == NOBODY { rim } else if owner[c] == over { HOT } else if owner[c] == open { RED } else { rim } }
             }
             p.inks[row + x] = ink
             before = in_it
@@ -234,11 +242,12 @@ priv fn Scene.paint_links(s: Scene, mut p: Sheet, near: f32) {
     }
     for at in s.bright {
         let l = s.atlas.links[at.to_u64()]
-        if l.kind == ALIKE && s.shown[l.a.to_u64()] && s.shown[l.b.to_u64()] { s.line(mut p, l, HOT, 5, 2) }
+        if l.kind == ALIKE { s.line(mut p, l, HOT, 5, 2) }
     }
     for at in s.bright {
         let l = s.atlas.links[at.to_u64()]
-        if l.kind != ALIKE && s.shown[l.a.to_u64()] && s.shown[l.b.to_u64()] { s.line(mut p, l, WHITE, 1, 1) }
+        // The same packages say less than a use.
+        if l.kind != ALIKE { s.line(mut p, l, if l.kind == PACKAGES { FAINT } else { WHITE }, 1, 1) }
     }
 }
 
@@ -289,10 +298,10 @@ priv fn Scene.paint_dots(s: Scene, mut p: Sheet, near: f32) {
     if s.any_lit {
         for light in [GUESSED, JOINED] {
             for i in 0..s.lit.len() {
-                if s.lit[i] != light || !s.shown[i] { continue }
+                if s.lit[i] != light || !s.drawn(i, near) { continue }
                 let (x, y) = s.spot(p, i)
                 let wide = s.dots_wide(i, near)
-                disc(mut p, x, y, if s.gap is .Some(_) && light == GUESSED { wide } else { std.num.max(3, wide) }, if light == JOINED { WHITE } else { HOT }, true)
+                disc(mut p, x, y, if s.gap is .Some(_) && light == GUESSED { wide } else { std.num.max(3, wide) }, if !s.shown[i] { GREY } else if light == JOINED { WHITE } else { HOT }, true)
             }
         }
         for i in s.picks { s.aim(mut p, i.to_u64(), near) }

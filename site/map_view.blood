@@ -33,6 +33,10 @@ pub struct Chart {
     pub adding: bool = false
     /// The left column shows openings and not regions.
     pub openings: bool = false
+    /// The map is moved by keys: the project nearest its middle is marked, and Enter opens it.
+    pub keys: bool = false
+    /// The focus was sent to the map by the page and not by a key.
+    priv sent: bool = false
     /// Which of the long lists of links are shown whole.
     pub opened: Vec<u8> = []
     priv dots: Vec<u8> = []
@@ -52,6 +56,12 @@ pub enum Do {
     Nudge(f32, f32)
     Focused(bool)
     Choose(u32)
+    /// From the list: the same, on the map.
+    Show(u32)
+    /// Enter on the map, and Escape: anywhere, and in the search.
+    Middle
+    Back
+    Leave_search
     Region(u32)
     Gap(u32)
     Close
@@ -79,6 +89,10 @@ fn on_frame(mut s: State, seconds: f32, mut f: web.Frame) -> bool {
 }
 
 fn Chart.on_map(c: Chart) -> bool { c.ready && !c.list }
+/// Whether there is something to step back from.
+fn Chart.deep(c: Chart) -> bool { c.adding || c.full || c.scene.focus is .Some(_) || !c.scene.picks.is_empty() || c.scene.gap is .Some(_) || c.scene.opened is .Some(_) }
+/// Whether the column stands under the map and not beside it.
+fn Chart.stacked(c: Chart) -> bool { c.left < 1.0 }
 
 /// The map came, or did not. It is only good for the list that it was made from.
 fn State.map_came(mut s: State, move r: Result<web.Response, web.NetError>) {
@@ -127,11 +141,6 @@ priv fn State.project_called(s: State, name: str) -> Option<u32> {
     for i in 0..s.data.projects.len() { if s.data.bit(s.data.projects[i].name) == name { return .Some(i.to_u32()) } }
     .None
 }
-priv fn State.region_called(s: State, name: str) -> Option<u32> {
-    let all = s.chart.scene.atlas.regions
-    for i in 0..all.len() { if all[i].name == name { return .Some(i.to_u32()) } }
-    .None
-}
 
 /// Reads what the address says about the map, and goes there.
 fn State.map_address(mut s: State) {
@@ -140,6 +149,7 @@ fn State.map_address(mut s: State) {
     let focus: Option<u32> = .None
     let picks: Vec<u32> = []
     let gap: Option<u32> = .None
+    let opened: Option<u32> = .None
     let openings = false
     for part in text.split("&") {
         let cut = part.find("=") ?? part.len()
@@ -148,6 +158,7 @@ fn State.map_address(mut s: State) {
             "view" => { list = value == "list" }
             "at" => { if s.chart.ready { focus = s.project_called(value) } }
             "pick" => { if s.chart.ready { for v in value.split(",") { if s.project_called(v) is .Some(i) && !picks.contains(i) && picks.len() < MOST_PICKS { picks.push(i) } } } }
+            "region" => { if s.chart.ready { opened = s.chart.scene.atlas.region_called(value) } }
             "openings" => {
                 openings = true
                 if s.chart.ready { gap = s.gap_called(value) }
@@ -162,16 +173,19 @@ fn State.map_address(mut s: State) {
         focus = .Some(picks[0])
         picks = []
     }
-    let same = focus == s.chart.scene.focus && picks == s.chart.scene.picks && gap == s.chart.scene.gap
+    let same = focus == s.chart.scene.focus && picks == s.chart.scene.picks && gap == s.chart.scene.gap && opened == s.chart.scene.opened
     if same { return }
     s.map_pick(focus, move picks, gap)
+    map.open(mut s.chart.scene, opened)
     s.map_go()
+    s.said = s.map_said()
 }
 pub const MOST_PICKS: u64 = 6
 
 priv fn State.gap_called(s: State, names: str) -> Option<u32> {
     let cut = names.find("/") ?? return .None
-    let (a, b) = (s.region_called(names[0..cut]) ?? return .None, s.region_called(names[cut + 1..]) ?? return .None)
+    let a = s.chart.scene.atlas.region_called(names[0..cut]) ?? return .None
+    let b = s.chart.scene.atlas.region_called(names[cut + 1..]) ?? return .None
     let all = s.chart.scene.atlas.gaps
     for i in 0..all.len() { if all[i].a == a && all[i].b == b { return .Some(i.to_u32()) } }
     .None
@@ -184,11 +198,11 @@ fn State.address_now(s: State) -> str {
     let c = s.chart
     if c.ready {
         let names = [encoded_name(s.name_of(i)) for i in c.scene.picks]
-        if !names.is_empty() { out.push("pick=${std.text.join(names, ",")}") } else if c.scene.focus is .Some(i) { out.push("at=${encoded_name(s.name_of(i))}") }
+        if !names.is_empty() { out.push("pick=${std.text.join(names, ",")}") } else if c.scene.focus is .Some(i) { out.push("at=${encoded_name(s.name_of(i))}") } else if c.scene.opened is .Some(r) { out.push("region=${encoded(c.scene.atlas.regions[r.to_u64()].slug)}") }
         if c.openings {
             out.push(if c.scene.gap is .Some(g) {
                 let gap = c.scene.atlas.gaps[g.to_u64()]
-                "openings=${encoded(c.scene.atlas.regions[gap.a.to_u64()].name)}/${encoded(c.scene.atlas.regions[gap.b.to_u64()].name)}"
+                "openings=${encoded(c.scene.atlas.regions[gap.a.to_u64()].slug)}/${encoded(c.scene.atlas.regions[gap.b.to_u64()].slug)}"
             } else { "openings" })
         }
     }
@@ -214,6 +228,18 @@ fn map_keys(mut sub: web.Subs<Msg>) {
     for (key, by) in [("+", 1.5f32), ("=", 1.5), ("-", 0.667)] { sub.shortcut(key, .Map(.Zoom(by)), o) }
     sub.shortcut("+", .Map(.Zoom(1.5)), web.ShortcutOptions { repeat: true, shift: true })
     sub.shortcut("0", .Map(.Whole))
+    sub.shortcut("Enter", .Map(.Middle))
+}
+
+/// What a screen reader is told: what is open, or how much there is.
+fn State.map_said(s: State) -> str {
+    let c = s.chart.scene
+    if s.chart.adding { return "Choose the next project on the map, or search for it" }
+    if c.picks.len() > 1 { return "Comparing ${std.text.join([s.short_name(i) for i in c.picks], ", ")}" }
+    if c.focus is .Some(i) { return "${s.name_of(i)} is open, ${count_of(c.atlas.links_of(i).len(), "link")}" }
+    if c.gap is .Some(g) { return "Opening between ${c.atlas.regions[c.atlas.gaps[g.to_u64()].a.to_u64()].name} and ${c.atlas.regions[c.atlas.gaps[g.to_u64()].b.to_u64()].name}" }
+    if c.opened is .Some(r) { return "Region ${c.atlas.regions[r.to_u64()].name} is open, ${count_of(c.counts[r.to_u64()].to_u64(), "project")}" }
+    "${count_of(s.found.shown.len(), "project")} on the map"
 }
 
 // ---- what happens ----
@@ -231,14 +257,72 @@ priv fn State.map_go(mut s: State) {
         let all = s.chart.scene.picks.clone()
         for i in map.between(s.chart.scene.atlas, all) { if all.len() < 16 { all.push(i) } }
         map.see_all(mut s.chart.scene, all)
-    } else if at is .Some(i) { map.see_project(mut s.chart.scene, i) } else if gap is .Some(g) { map.see_gap(mut s.chart.scene, g) }
+    } else if at is .Some(i) { map.see_project(mut s.chart.scene, i) } else if gap is .Some(g) { map.see_gap(mut s.chart.scene, g) } else if s.chart.scene.opened is .Some(r) { map.see_region(mut s.chart.scene, r) }
     s.chart.runs = true
 }
 
 fn panel() -> web.Id { web.Id.root().child("panel") }
 
+fn the_map() -> web.Id { web.Id.root().child("frame").child("picture") }
+
+/// The focus follows what was chosen beside the map: to what the column now says, or where that stands under the map, to the map. The browser brings either into sight.
+priv fn State.look_at(mut s: State, mut c: web.Cmds<Msg>) {
+    if s.chart.stacked() {
+        s.chart.sent = true
+        c.focus(the_map())
+    } else { c.focus(panel()) }
+}
+
+/// A choice ends the search: the map shows everything around it again.
+priv fn State.end_search(mut s: State, mut c: web.Cmds<Msg>) {
+    if s.pick.q == "" && s.typed == "" { return }
+    s.pick.q = ""
+    s.typed = ""
+    s.waits = false
+    s.renew(false, mut c)
+}
+
+/// A region is opened. One without a name is only looked at.
+priv fn State.map_region(mut s: State, r: u32, mut c: web.Cmds<Msg>) {
+    if s.chart.adding || s.chart.scene.atlas.regions[r.to_u64()].name == "" {
+        map.see_region(mut s.chart.scene, r)
+        s.chart.runs = true
+        return
+    }
+    s.end_search(mut c)
+    s.map_pick(.None, [], .None)
+    s.chart.openings = false
+    map.open(mut s.chart.scene, .Some(r))
+    s.map_go()
+    s.map_write(mut c)
+}
+
+/// One step back: from comparing, from a project to the region it was found in, from that to the whole map, out of full screen.
+priv fn State.map_back(mut s: State, mut c: web.Cmds<Msg>) {
+    let scene = s.chart.scene
+    if s.chart.adding { s.chart.adding = false } else if scene.focus is .Some(_) || !scene.picks.is_empty() || scene.gap is .Some(_) {
+        s.map_pick(.None, [], .None)
+        s.map_write(mut c)
+    } else if scene.opened is .Some(_) {
+        map.open(mut s.chart.scene, .None)
+        map.see_whole(mut s.chart.scene)
+        s.chart.stale = true
+        s.chart.runs = true
+        s.map_write(mut c)
+    } else if s.chart.full {
+        s.chart.full = false
+        s.chart.stale = true
+    } else {
+        c.skip_draw()
+        return
+    }
+    // What had the focus in the column may be gone.
+    if !s.chart.focused && !s.chart.full && !s.chart.stacked() { c.focus(panel()) }
+}
+
 /// A project is chosen, on the map or in the column.
 priv fn State.map_choose(mut s: State, i: u32, fly: bool, mut c: web.Cmds<Msg>) {
+    s.end_search(mut c)
     let picks = s.chart.scene.picks.clone()
     if s.chart.adding || picks.len() > 1 {
         if picks.is_empty() && s.chart.scene.focus is .Some(f) { picks.push(f) }
@@ -251,32 +335,42 @@ priv fn State.map_choose(mut s: State, i: u32, fly: bool, mut c: web.Cmds<Msg>) 
 }
 
 fn State.on_map(mut s: State, move m: Do, mut c: web.Cmds<Msg>) {
+    let was = if m is .Told(_) { "" } else { s.map_said() }
+    s.map_do(move m, mut c)
+    if was == "" || !s.chart.on_map() { return }
+    let now = s.map_said()
+    if now != was { s.said = now }
+}
+priv fn State.map_do(mut s: State, move m: Do, mut c: web.Cmds<Msg>) {
     match move m {
         .Told(text) => {
             // Once the wheel stands in the middle of its way it may turn: a class says so.
             let ready = s.chart.wheels
+            let was = s.said.clone()
             s.told(text, mut c)
-            if s.chart.wheels == ready { c.skip_draw() }
+            if s.chart.wheels == ready && s.said == was { c.skip_draw() }
             return
         }
         .View(list) => {
             s.chart.list = list
             s.chart.stale = true
             s.chart.wheels = false
+            s.chart.full = false
             if list { s.fill(mut c) }
             s.map_write(mut c)
             return
         }
         .Enter(e) => s.point(e)
         .Leave => {
-            if s.chart.scene.held_down() { c.skip_draw() } else { s.hover(.None) }
+            if s.chart.scene.held_down() || s.chart.keys { c.skip_draw() } else { s.hover(.None, .None) }
         }
         .Down(e) => {
             if e.kind is .Mouse && e.button != 0 { c.skip_draw(); return }
             s.chart.finger = e.kind is .Touch
+            s.chart.keys = false
             s.point(e)
             map.down(mut s.chart.scene, s.chart.x, s.chart.y)
-            s.hover(.None)
+            s.hover(.None, .None)
             s.chart.drags = true
             s.chart.runs = true
         }
@@ -287,9 +381,11 @@ fn State.on_map(mut s: State, move m: Do, mut c: web.Cmds<Msg>) {
                 c.skip_draw()
                 return
             }
-            let now = if e.kind is .Touch { Option<u32>.None } else { s.under_it() }
-            if now == s.chart.scene.hover { c.skip_draw(); return }
-            s.hover(now)
+            if e.kind is .Touch { c.skip_draw(); return }
+            let (project, place) = s.under_it()
+            if project == s.chart.scene.hover && place == s.chart.scene.over { c.skip_draw(); return }
+            s.chart.keys = false
+            s.hover(project, place)
         }
         .Up(e) => {
             if !s.chart.scene.held_down() { c.skip_draw(); return }
@@ -305,6 +401,7 @@ fn State.on_map(mut s: State, move m: Do, mut c: web.Cmds<Msg>) {
             s.chart.drags = false
         }
         .Zoom(by) => {
+            s.chart.keys = s.chart.focused
             map.zoom_middle(mut s.chart.scene, by)
             s.chart.runs = true
         }
@@ -313,39 +410,77 @@ fn State.on_map(mut s: State, move m: Do, mut c: web.Cmds<Msg>) {
             s.chart.runs = true
         }
         .Nudge(x, y) => {
+            s.chart.keys = true
             map.nudge(mut s.chart.scene, x, y)
             s.chart.runs = true
         }
-        .Focused(on) => { s.chart.focused = on }
+        .Focused(on) => {
+            s.chart.focused = on
+            s.chart.keys = on && !s.chart.sent && !s.chart.scene.held_down()
+            s.chart.sent = false
+            if !s.chart.keys { s.hover(.None, .None) }
+            s.chart.stale = true
+        }
         .Choose(i) => {
             s.map_choose(i, true, mut c)
-            c.focus(panel())
+            s.look_at(mut c)
+        }
+        .Show(i) => {
+            s.chart.list = false
+            s.chart.adding = false
+            s.chart.wheels = false
+            s.map_pick(.None, [], .None)
+            s.map_choose(i, true, mut c)
+            s.chart.sent = true
+            c.focus(the_map())
+        }
+        .Middle => {
+            let i = s.chart.scene.middle() ?? { c.skip_draw(); return }
+            if s.chart.scene.focus == .Some(i) { c.skip_draw(); return }
+            s.map_choose(i, true, mut c)
+        }
+        .Back => s.map_back(mut c)
+        .Leave_search => {
+            if s.typed == "" && s.pick.q == "" { s.map_back(mut c) } else {
+                s.end_search(mut c)
+                s.map_write(mut c)
+            }
         }
         .Region(r) => {
-            map.see_region(mut s.chart.scene, r)
-            s.chart.runs = true
+            s.map_region(r, mut c)
+            s.look_at(mut c)
         }
         .Gap(g) => {
             let same = s.chart.scene.gap == .Some(g)
+            s.end_search(mut c)
+            map.open(mut s.chart.scene, .None)
+            s.chart.openings = true
             s.map_pick(.None, [], if same { .None } else { .Some(g) })
-            if !same { s.map_go() }
+            if !same {
+                s.map_go()
+                if s.chart.stacked() { s.look_at(mut c) }
+            }
             s.map_write(mut c)
         }
         .Close => {
             s.chart.adding = false
-            s.map_pick(.None, [], .None)
-            s.map_write(mut c)
-            c.focus(panel())
+            s.map_back(mut c)
+            if !s.chart.full { c.focus(panel()) }
         }
-        .Add => { s.chart.adding = !s.chart.adding }
+        .Add => {
+            s.chart.adding = !s.chart.adding
+            // The button that was pressed is gone. On a phone a finger goes on on the map, elsewhere a name is typed.
+            if !s.chart.adding { if !s.chart.full { c.focus(panel()) } } else if s.chart.stacked() { s.look_at(mut c) } else { c.focus(web.Id.root().child("q")) }
+        }
         .Remove(i) => {
             let left = [p for p in s.chart.scene.picks if p != i]
             if left.len() == 1 { s.map_pick(.Some(left[0]), [], .None) } else { s.map_pick(.None, move left, .None) }
             s.map_go()
             s.map_write(mut c)
-            c.focus(panel())
+            s.look_at(mut c)
         }
         .Openings(on) => {
+            map.open(mut s.chart.scene, .None)
             s.chart.openings = on
             s.map_pick(.None, [], .None)
             s.map_write(mut c)
@@ -354,6 +489,8 @@ fn State.on_map(mut s: State, move m: Do, mut c: web.Cmds<Msg>) {
         .Full => {
             s.chart.full = !s.chart.full
             s.chart.stale = true
+            // Out of it, the page stands where it was before: at the map.
+            if !s.chart.full { s.look_at(mut c) }
         }
         .First => {
             if s.waits {
@@ -361,10 +498,12 @@ fn State.on_map(mut s: State, move m: Do, mut c: web.Cmds<Msg>) {
                 s.waits = false
                 s.renew(true, mut c)
             }
-            if s.chart.on_map() && s.pick.q != "" && !s.found.shown.is_empty() {
+            if !s.chart.on_map() || s.pick.q == "" || s.found.shown.is_empty() { c.skip_draw(); return }
+            // Of several with this name none is picked: they stand first in the column, with what they are.
+            if s.named() > 1 { c.focus(panel()) } else {
                 s.map_choose(s.first_match(), true, mut c)
-                c.focus(panel())
-            } else { c.skip_draw() }
+                s.look_at(mut c)
+            }
         }
     }
     if s.chart.stale && s.chart.on_map() { s.map_paint(mut c) }
@@ -377,11 +516,18 @@ priv fn State.pressed(mut s: State, mut c: web.Cmds<Msg>) {
             if s.chart.scene.focus == .Some(i) { return }
             s.map_choose(i, false, mut c)
         }
-        .Region(r) => map.see_region(mut s.chart.scene, r)
+        .Region(r) => {
+            // A small region that is open lies in its big one, whose body was pressed.
+            if s.chart.scene.opened == .Some(r) { return }
+            s.map_region(r, mut c)
+        }
         .Nothing => {
             if s.chart.adding || s.chart.scene.picks.len() > 1 { return }
-            if s.chart.scene.focus is .None && s.chart.scene.gap is .None { return }
-            s.map_pick(.None, [], .None)
+            if s.chart.scene.focus is .None && s.chart.scene.gap is .None {
+                if s.chart.scene.opened is .None { return }
+                map.open(mut s.chart.scene, .None)
+                s.chart.stale = true
+            } else { s.map_pick(.None, [], .None) }
             s.map_write(mut c)
         }
     }
@@ -391,10 +537,17 @@ priv fn State.point(mut s: State, e: web.PointerEvent) {
     s.chart.x = e.x - s.chart.left
     s.chart.y = e.y - s.chart.top
 }
-priv fn State.under_it(s: State) -> Option<u32> { match s.chart.scene.at(s.chart.x, s.chart.y, MOUSE) { .Project(i) => .Some(i), _ => .None } }
-priv fn State.hover(mut s: State, i: Option<u32>) {
-    if s.chart.scene.hover == i { return }
-    s.chart.scene.hover = i
+priv fn State.under_it(s: State) -> (Option<u32>, Option<u32>) {
+    match s.chart.scene.at(s.chart.x, s.chart.y, MOUSE) {
+        .Project(i) => (.Some(i), .None)
+        .Region(r) => (.None, .Some(r))
+        .Nothing => (.None, .None)
+    }
+}
+priv fn State.hover(mut s: State, project: Option<u32>, place: Option<u32>) {
+    if s.chart.scene.hover == project && s.chart.scene.over == place { return }
+    s.chart.scene.hover = project
+    s.chart.scene.over = place
     s.chart.stale = true
 }
 
@@ -409,12 +562,20 @@ priv fn State.told(mut s: State, text: str, mut c: web.Cmds<Msg>) {
         let was = s.chart.scene.cam
         s.chart.runs = map.step(mut s.chart.scene, seconds)
         if s.chart.stale || differs(was, s.chart.scene.cam) || s.chart.scene.moves() || s.chart.scene.dragging() { s.map_paint(mut c) }
+        if !s.chart.runs && s.chart.keys && s.chart.scene.hover is .Some(i) && s.chart.scene.focus != .Some(i) { s.said = "Nearest the middle: ${s.name_of(i)}. Enter opens it" }
         return
     }
     let sized = false
     let numbers = text[2..].clone()
     let all = [(std.num.parse_i64(n) ?? 0).to_f32() / 64.0 for n in numbers.split(" ")]
     if all.len() != 6 { return }
+    // The page may have been scrolled since it was measured last. What the pointer did in between was reckoned from the old place.
+    let (dx, dy) = (s.chart.left - all[0], s.chart.top - all[1])
+    if dx != 0.0 || dy != 0.0 {
+        s.chart.x += dx
+        s.chart.y += dy
+        map.shifted(mut s.chart.scene, dx, dy)
+    }
     s.chart.left = all[0]
     s.chart.top = all[1]
     if all[2] != s.chart.scene.wide || all[3] != s.chart.scene.high || all[5] / 10.0 != s.chart.sharp {
@@ -424,7 +585,7 @@ priv fn State.told(mut s: State, text: str, mut c: web.Cmds<Msg>) {
         s.chart.sharp = std.f32.clamp(all[5] / 10.0, 1.0, 3.0)
         s.chart.stale = true
         // An address that names a project opens there, without a flight from the whole map.
-        if first && (s.chart.scene.focus is .Some(_) || !s.chart.scene.picks.is_empty() || s.chart.scene.gap is .Some(_)) {
+        if first && (s.chart.scene.focus is .Some(_) || !s.chart.scene.picks.is_empty() || s.chart.scene.gap is .Some(_) || s.chart.scene.opened is .Some(_)) {
             s.chart.scene.still = true
             s.map_go()
             s.chart.scene.still = s.still
@@ -453,6 +614,7 @@ priv fn State.map_paint(mut s: State, mut c: web.Cmds<Msg>) {
     let (across, down) = s.chart.scene.dots()
     if across == 0 || down == 0 { return }
     s.chart.stale = false
+    if s.chart.keys { s.chart.scene.hover = s.chart.scene.middle() }
     map.draw(mut s.chart.scene, mut s.chart.dots)
     let to = web.Canvas2d.new()
     to.size(across.to_f32(), down.to_f32(), 1.0)
@@ -468,42 +630,111 @@ priv fn State.map_paint(mut s: State, mut c: web.Cmds<Msg>) {
     on.stroke_style("#0a0a0a")
     for style in [map.PART, map.REGION, map.NAME, map.STRONG, map.CHOSEN] {
         let begun = false
+        let size: u8 = 99
         for n in scene.names {
             if n.style != style { continue }
             if !begun {
                 begun = true
-                on.font(font_of(if style == map.REGION && scene.narrow() { map.PART } else { style }))
+                on.font("500 15px Cond, monospace")
                 on.fill_style(match style { map.PART => "#c9c5c0", map.REGION => "#ffffff", map.NAME => "#c4c0bb", map.STRONG => "#ffffff", _ => "#0a0a0a" })
             }
             if style == map.REGION || style == map.PART {
-                let lines = map.lines(scene.atlas.regions[n.of.to_u64()].name)
+                let lines = map.lines(scene.atlas.regions[n.of.to_u64()].name, n.short)
+                let (letter, _, large) = map.SIZES[n.size.to_u64()]
+                if n.size != size {
+                    size = n.size
+                    on.font("500 ${large}px Cond, monospace")
+                }
+                let here = scene.opened == .Some(n.of) && !s.chart.scene.lit_up()
+                if here {
+                    on.fill_style("#e2203c")
+                    on.fill_rect(n.left - 7.0, n.top - 2.0, n.wide + 14.0, n.high + 4.0)
+                    on.fill_style("#000000")
+                }
                 let tall = n.high / lines.len().to_f32()
                 for i in 0..lines.len() {
-                    let left = n.left + (n.wide - lines[i].len().to_f32() * (if style == map.REGION { scene.region_letter() } else { map.PART_LETTER })) / 2.0
+                    let left = n.left + (n.wide - lines[i].len().to_f32() * letter) / 2.0
                     let text = std.text.upper(lines[i])
                     let y = n.top + tall * (i.to_f32() + 0.5)
-                    on.stroke_text(text, left, y)
+                    if !here { on.stroke_text(text, left, y) }
                     on.fill_text(text, left, y)
                 }
+                if here { on.fill_style(if style == map.PART { "#c9c5c0" } else { "#ffffff" }) }
                 continue
             }
             let text = s.short_name(n.of)
             if style == map.CHOSEN {
-                on.fill_style("#ee2f49")
+                on.fill_style("#e2203c")
                 on.fill_rect(n.left - 5.0, n.top - 1.0, n.wide + 10.0, n.high + 2.0)
                 on.fill_style("#0a0a0a")
             } else { on.stroke_text(text, n.left, n.top + n.high / 2.0) }
             on.fill_text(text, n.left, n.top + n.high / 2.0)
         }
     }
+    if scene.hover is .Some(i) && scene.focus != .Some(i) && !scene.picks.contains(i) && !s.chart.drags { s.hint(i, mut on) }
     c.canvas2d("#names", on.to_vec())
 }
-priv fn font_of(style: u8) -> str {
-    match style {
-        map.REGION => "500 20px Cond, monospace"
-        map.PART => "500 14.5px Cond, monospace"
-        _ => "500 15px Cond, monospace"
+
+/// A dark block beside the project under the pointer: its name, its stars, and what it says of itself in at most two lines.
+priv fn State.hint(s: State, i: u32, mut on: web.Canvas2d) {
+    let scene = s.chart.scene
+    let p = s.data.projects[i.to_u64()]
+    let name = s.short_name(i)
+    let stars = if p.stars == 0 { "" } else { count_of(p.stars.to_u64(), "star") }
+    let room = std.num.clamp(((scene.wide - 40.0) / HINT).to_u64(), 12, 48)
+    let about = wrapped(s.data.bit(p.about).to_owned(), room, 2)
+    let most = name.len() + 2 + stars.len()
+    for l in about { most = std.num.max(most, letters(l)) }
+    let (wide, high) = (most.to_f32() * HINT + 24.0, 30.0 + about.len().to_f32() * 20.0)
+    let (x, y) = scene.seen(i)
+    let left = if x + 18.0 + wide < scene.wide - 6.0 { x + 18.0 } else { std.f32.max(6.0, x - 18.0 - wide) }
+    let top = std.f32.clamp(y - 15.0, 6.0, std.f32.max(6.0, scene.high - high - 6.0))
+    on.fill_style("#131211")
+    on.fill_rect(left, top, wide, high)
+    on.fill_style("#e2203c")
+    on.fill_rect(left, top, 3.0, high)
+    on.font("500 15px Cond, monospace")
+    on.fill_style("#ffffff")
+    on.fill_text(name, left + 12.0, top + 15.0)
+    on.fill_style("#8c8c8c")
+    if stars != "" { on.fill_text(stars, left + 12.0 + (name.len() + 2).to_f32() * HINT, top + 15.0) }
+    on.fill_style("#a2a2a2")
+    for at in 0..about.len() { on.fill_text(about[at], left + 12.0, top + 36.0 + at.to_f32() * 20.0) }
+}
+priv const HINT: f32 = 7.9
+
+/// A text in lines of at most so many letters, broken between words. What doesn't fit in the lines ends in three dots.
+fn wrapped(text: str, most: u64, lines: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    let now = ""
+    for word in std.text.split_whitespace(text) {
+        let long = letters(now) + letters(word) + 1
+        if now == "" { now = cut_at(word, most) } else if long <= most { now = "$now $word" } else {
+            if out.len() + 1 == lines {
+                out.push("${cut_at(now, most - 1)}…")
+                return out
+            }
+            out.push(now.clone())
+            now = cut_at(word, most)
+        }
     }
+    if now != "" { out.push(now) }
+    out
+}
+priv fn letters(text: str) -> u64 {
+    let n: u64 = 0
+    for _ in text.chars() { n += 1 }
+    n
+}
+priv fn cut_at(text: str, most: u64) -> str {
+    let out = ""
+    let n: u64 = 0
+    for c in text.chars() {
+        if n == most { break }
+        std.text.push_char(mut out, c)
+        n += 1
+    }
+    out
 }
 /// The name without its owner, cut where the map cuts it.
 fn State.short_name(s: State, i: u32) -> str {

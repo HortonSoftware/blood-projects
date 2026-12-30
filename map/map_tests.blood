@@ -173,6 +173,37 @@ test "the pointer finds a dot, a name and a region, and nothing that is filtered
     assert far.at(named[0].left + 5.0, named[0].top + 12.0, 12.0) == .Region(0)
 }
 
+test "a region is named in one line or two, or by its first word, and found by its short name in an address" {
+    assert lines("spreadsheets and sql", false) == ["spreadsheets", "and sql"]
+    assert lines("games", false) == ["games"]
+    assert lines("spreadsheets and sql", true) == ["spreadsheets"]
+    let a = small()
+    assert a.regions[2].slug == "left-part"
+    assert a.region_called("left-part") == .Some(2) && a.region_called("left part") == .Some(2) && a.region_called("up") is .None
+}
+
+test "a region counts what the filters leave, and an open one lists its best known first" {
+    let s = scene()
+    assert s.counts == [3, 3, 1] && s.outside == 1
+    assert s.members(0, 9) == [1, 2, 0] && s.members(0, 1) == [1] && s.members(2, 9) == [2]
+    show(mut s, [true, false, false, true, true, false, true])
+    assert s.counts == [1, 2, 0] && s.members(0, 9) == [0] && s.outside == 1
+}
+
+test "what is picked is drawn whatever the filters say" {
+    let s = scene()
+    show(mut s, [false, true, true, true, true, true, true])
+    pick(mut s, .Some(0), [], .None)
+    let _ = picture(mut s)
+    let named = [n for n in s.names if n.of == 0 && n.style == CHOSEN]
+    assert named.len() == 1
+}
+
+test "a way is said whole, with both its ends" {
+    assert ways(small(), [0, 3]) == [[0, 2, 6, 3]]
+    assert ways(small(), [2, 3]).is_empty()
+}
+
 test "names never lie over each other" {
     let s = scene()
     for _ in 0..14u64 {

@@ -24,10 +24,11 @@ packages by the word lists in `collect/kinds.blood`, so it is sometimes wrong.
 
 ## How it is made
 
-All of it is written in Blood 0.0.28, in five parts:
+All of it is written in Blood 0.0.28, in six parts:
 
 - `collect/` reads GitHub and writes the list, `docs/projects.json`
 - `site/` is the page: it filters, sorts, counts and draws. Its look, fonts and icons are in `site/files/`
+- `map/` draws the map: regions, projects, links and names, from `docs/map.json`
 - `rack/` draws the test tubes, one for each type of project
 - `masthead/` draws the header, a stamp of red ink with BUILT WITH BLOOD cut out of it in Anton's letters: `docs/masthead*.png`,
   seven sizes in one line and four in two lines for phones

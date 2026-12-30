@@ -23,7 +23,12 @@ pub struct Link {
 pub fn Link.other(l: Link, i: u32) -> u32 { if l.a == i { l.b } else { l.a } }
 
 pub struct Region {
+    /// Empty when there is no one word for it.
     pub name: str = ""
+    /// What an address calls it.
+    pub slug: str = ""
+    /// The words its projects have in common.
+    pub words: Vec<str> = []
     pub x: f32 = 0.0
     pub y: f32 = 0.0
     pub count: u32 = 0
@@ -93,8 +98,14 @@ pub fn read(json: [u8]) -> Atlas fails { std.json.Bad } {
     if a.ys.len() != n || homes.len() != n { fail std.json.Bad { at: 0, expected: "a map that fits together", found: .Other } }
     let regions = top.field("regions")?
     while regions.next_elem()? is .Some(r) {
+        let words: Vec<str> = []
+        let list = r.field("words")?
+        while list.next_elem()? is .Some(w) { words.push(w.as_str()?) }
+        let name = r.field("name")?.as_str()?
         a.regions.push(Region {
-            name: r.field("name")?.as_str()?
+            slug: a.free_slug(r.opt_str("slug")? ?? "", name)
+            name
+            words: move words
             x: r.field("x")?.as_i64()?.to_f32()
             y: r.field("y")?.as_i64()?.to_f32()
             count: r.field("n")?.as_u64()?.to_u32()
@@ -136,6 +147,35 @@ pub fn read(json: [u8]) -> Atlas fails { std.json.Bad } {
     a.join()
     a
 }
+
+/// The slug that the map gives, or one made of the name; never one that is taken.
+priv fn Atlas.free_slug(a: Atlas, given: str, name: str) -> str {
+    let first = if given != "" { given.clone() } else {
+        let out = std.bytes.Bytes.new()
+        for b in std.bytes.of_str(std.text.lower(name)) {
+            let plain = (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9')
+            if plain { out.push_byte(b) } else if out.len() > 0 && out.view_of()[out.len() - 1] != '-' { out.push_byte('-') }
+        }
+        let made = out.into_str_lossy()
+        if made == "" { "region" } else { made }
+    }
+    let slug = first.clone()
+    let n: u64 = 2
+    while a.region_called(slug) is .Some(_) {
+        slug = "$first-$n"
+        n += 1
+    }
+    slug
+}
+/// The region with this slug, or this name: addresses had names before.
+pub fn Atlas.region_called(a: Atlas, what: str) -> Option<u32> {
+    if what == "" { return .None }
+    for i in 0..a.regions.len() { if a.regions[i].slug == what { return .Some(i.to_u32()) } }
+    for i in 0..a.regions.len() { if a.regions[i].name == what { return .Some(i.to_u32()) } }
+    .None
+}
+/// The big region that a region is in: itself if it is one.
+pub fn Atlas.whole_of(a: Atlas, r: u32) -> u32 { if a.regions[r.to_u64()].level == 0 { r } else { a.regions[r.to_u64()].within } }
 
 priv fn numbers(list: std.json.Cursor) -> Vec<i64> fails { std.json.Bad } {
     let out: Vec<i64> = []

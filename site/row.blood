@@ -5,6 +5,7 @@ namespace site
 pub fn look_of(s: State, i: u32) -> u64 {
     let look: u64 = 1
     for u in s.data.uses(s.data.projects[i.to_u64()]) { look = web.wire_mix(look, if s.pick.packages.contains(u) { 2 } else { 1 }) }
+    if s.chart.ready { look = web.wire_mix(look, 3) }
     if look == 0 { 1 } else { look }
 }
 
@@ -27,6 +28,14 @@ pub fn row(s: State, i: u32, mut v: web.View<Msg>) {
                 out_link(mut v, "https://github.com/$name", "a") { v =>
                     v.span(class: "owner") { v => v.text(name[0..cut]) }
                     v.text(name[cut..])
+                }
+                if s.chart.ready {
+                    let label = "${name[cut..]} on the map"
+                    v.el("button", key: "map", class: "on-map", label: label) { v =>
+                        v.attr("type", "button")
+                        v.on_click(.Map(.Show(i)))
+                        v.text("on the map")
+                    }
                 }
             }
             if p.about.len > 0 { v.p(class: "about") { v => v.text(d.bit(p.about)) } }

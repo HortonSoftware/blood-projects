@@ -24,14 +24,17 @@ priv fn Buckets.cell(b: Buckets, x: f32, y: f32) -> u64 { std.num.min((y / b.sid
 @derive(Copy, Eq)
 pub enum Found { Nothing, Project(u32), Region(u32) }
 
-/// What a finger of this width points at: a name, or else the nearest dot that is drawn. What stands out goes first.
+/// So near the whole map the regions are what one points at.
+pub fn Scene.far(s: Scene) -> bool { s.near() < 2.4 && !s.any_lit }
+
+/// What a finger of this width points at: a name, or else the nearest dot that is drawn, or far away the region. What stands out goes first.
 pub fn Scene.at(s: Scene, x: f32, y: f32, reach: f32) -> Found {
     for n in s.names {
         if x < n.left - 3.0 || x > n.left + n.wide + 3.0 || y < n.top - 1.0 || y > n.top + n.high + 1.0 { continue }
         return if n.style == REGION || n.style == PART { .Region(n.of) } else { .Project(n.of) }
     }
     let (mx, my) = s.under(x, y)
-    let far = reach / s.cam.zoom
+    let far = (if s.far() { std.f32.min(reach, 9.0) } else { reach }) / s.cam.zoom
     let b = s.buckets
     let best = NOBODY
     let least = far * far
@@ -54,7 +57,26 @@ pub fn Scene.at(s: Scene, x: f32, y: f32, reach: f32) -> Found {
             }
         }
     }
-    if best == NOBODY { .Nothing } else { .Project(best) }
+    if best != NOBODY { return .Project(best) }
+    let r = if s.far() { whose(s.bodies, mx, my) } else { NOBODY }
+    if r == NOBODY { .Nothing } else { .Region(r) }
+}
+
+/// The project nearest the middle of the picture, of those that have a dot in it.
+pub fn Scene.middle(s: Scene) -> Option<u32> {
+    let best: Option<u32> = .None
+    let least = std.f32.hypot(s.wide, s.high)
+    let near = s.near()
+    for i in 0..s.atlas.len() {
+        let (x, y) = s.seen(i.to_u32())
+        if x < 0.0 || y < 0.0 || x > s.wide || y > s.high || !s.drawn(i, near) { continue }
+        let d = std.f32.hypot(x - s.wide / 2.0, y - s.high / 2.0)
+        if d < least {
+            least = d
+            best = .Some(i.to_u32())
+        }
+    }
+    best
 }
 
 /// The links straight from one to the other, facts first.
@@ -67,8 +89,31 @@ pub fn joined(a: Atlas, p: u32, q: u32) -> Vec<Link> {
     out
 }
 
-/// What lies between projects: those joined to two of them or more, the closest first. If two have nobody in common, the shortest way from one to the other.
+/// What lies between projects: those joined to two of them or more, and for two that have neither a link nor anybody in common the shortest way from one to the other.
 pub fn between(a: Atlas, picks: Vec<u32>) -> Vec<u32> {
+    let out = common(a, picks)
+    for w in ways(a, picks) { for i in w { if !out.contains(i) && !picks.contains(i) { out.push(i) } } }
+    out
+}
+/// The shortest ways between those that are not joined otherwise, each with both its ends.
+pub fn ways(a: Atlas, picks: Vec<u32>) -> Vec<Vec<u32>> {
+    let out: Vec<Vec<u32>> = []
+    for x in 0..picks.len() {
+        for y in x + 1..picks.len() {
+            let (p, q) = (picks[x], picks[y])
+            if !joined(a, p, q).is_empty() || !common(a, [p, q]).is_empty() { continue }
+            let mid = way(a, p, q)
+            if mid.is_empty() { continue }
+            let all: Vec<u32> = [p]
+            for i in mid { all.push(i) }
+            all.push(q)
+            out.push(all)
+        }
+    }
+    out
+}
+/// Those joined to two of them or more, the closest first.
+pub fn common(a: Atlas, picks: Vec<u32>) -> Vec<u32> {
     let near: Map<u32, (u32, u32)> = Map.new()
     for p in picks {
         let seen: Vec<u32> = []
@@ -84,7 +129,6 @@ pub fn between(a: Atlas, picks: Vec<u32>) -> Vec<u32> {
     let out: Vec<(u32, u32)> = []
     near.for_each { k, v => if v.0 > 1 { out.push((v.0 * 1000 + v.1, k)) } }
     out.sort_by { x, y => match y.0.cmp(x.0) { .Equal => x.1.cmp(y.1), o => o } }
-    if out.is_empty() && picks.len() == 2 && joined(a, picks[0], picks[1]).is_empty() { return way(a, picks[0], picks[1]) }
     [x.1 for x in out]
 }
 

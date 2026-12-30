@@ -24,7 +24,7 @@ priv fn build(dev: bool) needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.s
     masthead.write("docs")?
     compile(dev)?
     std.sys.Fs.write("docs/index.html", std.bytes.of_str(page()?))?
-    for f in ["index.html", "page.css", "map.css", "page.wasm", "js/blood-boot.min.js", "js/blood-net.min.js", "js/blood-canvas2d.min.js"] {
+    for f in ["index.html", "page.css", "map.css", "page.wasm", "js/blood-boot.min.js", "js/blood-net.min.js", "js/blood-canvas2d.min.js", "js/blood-tap.min.js"] {
         let bytes = std.sys.Fs.read("docs/$f")?
         std.sys.Stdio.eprintln("${bytes.len()} bytes, ${std.compress.gzip.compress_level(bytes, 9).len()} as gzip: docs/$f")
     }
@@ -78,6 +78,7 @@ priv fn page() -> str needs { std.sys.Fs } fails { std.sys.IoError } {
             web.Head.Tag.meta("og:url", ADDRESS)
             web.Head.Tag { kind: "script", attrs: [("type", "module"), ("src", file("js/blood-canvas2d.min.js")?)] }
             web.Head.Tag { kind: "script", attrs: [("type", "module"), ("src", file("js/blood-boot.min.js")?)] }
+            web.Head.Tag { kind: "script", attrs: [("type", "module"), ("src", file("js/blood-tap.min.js")?)] }
         ]
     }
     web.page(head) { v =>

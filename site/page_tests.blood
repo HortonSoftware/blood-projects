@@ -27,7 +27,7 @@ priv fn names(s: State) -> str { std.text.join([s.data.bit(s.data.projects[i.to_
 fn html(s: State) -> str { web.render_view<Msg> { v => draw(s, mut v) } }
 
 test "starts without forks, copies, archived projects and those that hardly use Blood" {
-    let s = opened("")
+    let s = opened("?view=list")
     assert names(s) == "ann/chess bob/site cat/Zebra"
     assert html(s).contains(">3 projects<")
     assert html(s).contains("as of December 30, 2026")
@@ -97,7 +97,7 @@ test "clear keeps the order and nothing else" {
     let c = after(mut s, .Clear)
     assert web.internal.navigations(c) == [("/blood-projects/?sort=new&view=list", true)]
     assert s.typed == "" && names(s) == "cat/Zebra bob/site ann/chess"
-    assert html(s).contains("id=\"clear\" hidden")
+    assert html(s).contains("id=\"clear\" class=\"clear\" hidden")
 }
 
 test "an address that this page wrote itself changes nothing" {

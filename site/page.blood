@@ -111,6 +111,7 @@ priv fn listen(s: State, mut sub: web.Subs<Msg>) {
     if s.moves && s.chart.list { sub.every("rack", std.time.millis(FRAME_MS), .Frame) }
     if s.sheet == .Opening { sub.after("sheet", std.time.millis(150), .SheetIsOpen) }
     if s.chart.focused { map_keys(mut sub) }
+    if s.sheet == .Away && s.chart.on_map() && s.chart.deep() { sub.shortcut("Escape", .Map(.Back)) }
     if s.sheet == .Away {
         sub.shortcut("/", .ToSearch)
         // On many keyboards it takes Shift to type it.
@@ -213,7 +214,7 @@ priv fn on(mut s: State, move msg: Msg, mut c: web.Cmds<Msg>) {
             c.focus(web.Id.root().child("q"))
             c.skip_draw()
         }
-        .Say => { s.said = "${count_of(s.found.shown.len(), "project")}, sorted by ${std.text.lower(SORTS[s.pick.sort.to_u64()].1)}" }
+        .Say => { s.said = if s.chart.on_map() { s.map_said() } else { "${count_of(s.found.shown.len(), "project")}, sorted by ${std.text.lower(SORTS[s.pick.sort.to_u64()].1)}" } }
         .Turned => { s.turned = false }
         .Frame => {
             s.moves = rack.step(mut s.rack, FRAME_MS.to_f32() / 1000.0)
