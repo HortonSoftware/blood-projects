@@ -2,7 +2,7 @@
 //! docs/projects.json and docs/map.json are the collector's and stay as they are.
 namespace start
 
-priv const TITLE: str = "Projects built with Blood"
+priv const TITLE: str = "Built with Blood"
 priv const ADDRESS: str = "https://hortonsoftware.github.io/blood-projects/"
 priv const POLICY: str = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; font-src 'self'; connect-src 'self'; img-src 'self' https://github.com https://avatars.githubusercontent.com; base-uri 'none'; form-action 'none'"
 
@@ -21,6 +21,7 @@ priv fn say(what: str) -> u8 needs { std.sys.Stdio } {
 
 priv fn build(dev: bool) needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Stdio } fails { std.sys.IoError, std.sys.Nonzero } {
     copy("site/files", "docs")?
+    masthead.write("docs")?
     compile(dev)?
     std.sys.Fs.write("docs/index.html", std.bytes.of_str(page()?))?
     for f in ["index.html", "page.css", "page.wasm", "js/blood-boot.min.js", "js/blood-net.min.js", "js/blood-canvas2d.min.js"] {
@@ -59,6 +60,7 @@ priv fn file(name: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
 
 priv fn page() -> str needs { std.sys.Fs } fails { std.sys.IoError } {
     let wasm = file("page.wasm")?
+    let pictures = [Print { from: FROM[i], file: file("${masthead.name(masthead.WIDTHS[i])}.png")?, size: size("docs/${masthead.name(masthead.WIDTHS[i])}.png")? } for i in 0..FROM.len()]
     let head = web.Head {
         title: TITLE
         description: "Browse the public GitHub projects that use the Blood programming language. Filter by type, packages used, stars, activity and licence."
@@ -67,7 +69,7 @@ priv fn page() -> str needs { std.sys.Fs } fails { std.sys.IoError } {
         color_scheme: "dark"
         theme_color: "#0a0a0a"
         styles: [file("page.css")?]
-        preload_fonts: ["fonts/openmono-kinky-400.woff2", "fonts/openmono-cond-500.woff2", "fonts/anton.woff2"]
+        preload_fonts: ["fonts/openmono-kinky-400.woff2", "fonts/openmono-cond-500.woff2"]
         more: [
             web.Head.Tag { kind: "meta", attrs: [("http-equiv", "Content-Security-Policy"), ("content", POLICY)] }
             web.Head.Tag.meta("og:title", TITLE)
@@ -82,15 +84,46 @@ priv fn page() -> str needs { std.sys.Fs } fails { std.sys.IoError } {
         inks(mut v)
         v.link("#results", web.Attrs { class: "skip" }) { v => v.text("Skip to projects") }
         v.el("noscript") { v => v.p(class: "noscript") { v => v.text("This page needs JavaScript and WebAssembly to list and filter projects.") } }
+        header(pictures, mut v)
         v.mount(site.app(), web.MountOptions { src: wasm, class: "page" })
+    }
+}
+
+/// From which width of the window each picture of masthead.WIDTHS is used, and how large it is there. site/files/page.css makes the page as wide, at the same widths.
+priv const FROM: [u32; 11] = [1256, 1128, 1008, 880, 760, 652, 532, 432, 384, 356, 0]
+priv struct Print { from: u32, file: str, size: (u32, u32) }
+/// How large a picture is on the page: its file has a pixel for each dot, and says how many at a fixed place.
+priv fn size(path: str) -> (u32, u32) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let b = std.sys.Fs.read(path)?
+    let dot = masthead.DOT.to_u32()
+    ((b[18].to_u32() << 8 | b[19].to_u32()) * dot, (b[22].to_u32() << 8 | b[23].to_u32()) * dot)
+}
+
+/// What stands above the page and never changes: two links, and the name as a print.
+priv fn header(pictures: Vec<Print>, mut v: web.View<()>) {
+    v.header(class: "top") { v =>
+        v.nav(class: "corner", label: "Elsewhere") { v =>
+            v.link("https://blood-lang.org/") { v => v.text("blood lang") }
+            v.span(class: "between", decorative: true) { _v => }
+            v.link("https://github.com/HortonSoftware/blood-projects") { v => v.text("source") }
+        }
+        v.h1(class: "art") { v => v.el("picture") { v =>
+            let last = pictures.len() - 1
+            for p in pictures[..last] {
+                part(mut v, "source", [("media", "(min-width: ${p.from}px)"), ("srcset", p.file.clone()), ("width", "${p.size.0}"), ("height", "${p.size.1}")])
+            }
+            let p = pictures[last]
+            part(mut v, "img", [("src", p.file.clone()), ("alt", "Built with Blood"), ("width", "${p.size.0}"), ("height", "${p.size.1}"), ("fetchpriority", "high")])
+        } }
     }
 }
 
 /// Filters that make a plain shape look printed by hand: its edge wanders, and the ink has small holes.
 priv fn inks(mut v: web.View<()>) {
     v.el("svg", web.Attrs { class: "inks", decorative: true }) { v =>
-        ink(mut v, Ink { id: "ink-type", rough: 0.05, far: 1.6, holes: 0.6, solid: 0.76 })
-        ink(mut v, Ink { id: "ink-1", rough: 0.16, far: 2.6, holes: 2.4, solid: 0.12 })
+        ink(mut v, Ink { id: "ink-1", rough: 0.075, far: 4.5, holes: 1.6, solid: 0.72 })
+        // For small words: a rough edge, but no holes for the letters to run into.
+        ink(mut v, Ink { id: "ink-small", rough: 0.075, far: 3.5, holes: 0.0, solid: 1.0 })
         ink(mut v, Ink { id: "ink-line", rough: 0.13, far: 2.6, holes: 2.4, solid: 0.1 })
     }
 }

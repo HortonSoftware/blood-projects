@@ -1,0 +1,27 @@
+//! Chance that is the same every time: noise for the edges of the print.
+namespace masthead
+
+/// A number from 0 to 1 for every place of a grid.
+@overflow(wrap)
+fn chance(x: i32, y: i32, seed: u32) -> f32 {
+    let n = (x + 4096).to_u32() * 374_761_393 + (y + 4096).to_u32() * 668_265_263 + seed * 2_246_822_519
+    n = (n ^ (n >> 13)) * 1_274_126_177
+    n = (n ^ (n >> 15)) * 2_654_435_761
+    ((n ^ (n >> 16)) >> 8).to_f32() / 16_777_216.0
+}
+/// 0 below `from`, 1 above `to`, and soft in between.
+@inline(always)
+fn ramp(x: f32, from: f32, to: f32) -> f32 {
+    let t = std.f32.clamp((x - from) / (to - from), 0.0, 1.0)
+    t * t * (3.0 - 2.0 * t)
+}
+@inline(always)
+fn mix(a: f32, b: f32, t: f32) -> f32 { a + (b - a) * t }
+
+/// Smooth noise from 0 to 1, a hill or a hollow about every 1.
+fn noise(x: f32, y: f32, seed: u32) -> f32 {
+    let (fx, fy) = (std.f32.floor(x), std.f32.floor(y))
+    let (i, j) = (fx.to_i32(), fy.to_i32())
+    let (u, v) = (ramp(x - fx, 0.0, 1.0), ramp(y - fy, 0.0, 1.0))
+    mix(mix(chance(i, j, seed), chance(i + 1, j, seed), u), mix(chance(i, j + 1, seed), chance(i + 1, j + 1, seed), u), v)
+}

@@ -21,8 +21,8 @@ pub struct State {
     /// How many of what was found are drawn; and all projects in each order that was asked for so far.
     pub drawn: u64 = 0
     priv orders: Vec<Vec<u32>> = []
-    /// Projects with nothing picked.
-    pub own: u64 = 0
+    /// With nothing picked, how many projects are at least half Blood.
+    pub mostly: u64 = 0
     /// What stands in the two fields that search.
     pub typed: str = ""
     pub wanted: str = ""
@@ -238,7 +238,8 @@ priv fn State.loaded(mut s: State, move r: Result<web.Response, web.NetError>, m
     if s.data.kinds.len() != TUBES { s.rack = rack.new(s.data.kinds.len()) }
     s.follow_address()
     s.renew(false, mut c)
-    s.own = if !s.pick.any() { s.found.shown.len() } else { find(s.data, Pick {}, s.orders[s.pick.sort.to_u64()]).shown.len() }
+    let all = find(s.data, Pick {}, s.orders[s.pick.sort.to_u64()])
+    s.mostly = all.only[0].to_u64()
 }
 
 priv fn read_whole(json: [u8]) -> Option<Data> { try { .Some(read(json)?) } catch { std.json.Bad { .. } => .None } }

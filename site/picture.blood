@@ -1,12 +1,12 @@
 //! The rack on its canvas: one dot of the picture is one dot of the canvas, and the style sheet makes them large.
 namespace site
 
-pub const RACK_WIDE: u32 = 400
+pub const RACK_WIDE: u32 = 600
 pub const RACK_HIGH: u32 = 70
 
 /// Red, green, blue and how solid, for each of the inks of the package rack.
 priv const INKS: [[u8; 4]; 6] = [
-    [0, 0, 0, 0], [0xf2, 0xf2, 0xf2, 255], [0xdc, 0x1f, 0x3a, 255], [0x0a, 0x0a, 0x0a, 255], [0x7c, 0x14, 0x26, 255], [0x6a, 0x6a, 0x6a, 255]
+    [0, 0, 0, 0], [0xf2, 0xf2, 0xf2, 255], [0xe2, 0x20, 0x3c, 255], [0x0a, 0x0a, 0x0a, 255], [0x7c, 0x14, 0x26, 255], [0x6a, 0x6a, 0x6a, 255]
 ]
 
 pub fn State.paint(s: State, mut c: web.Cmds<Msg>) {

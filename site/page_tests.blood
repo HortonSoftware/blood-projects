@@ -29,8 +29,8 @@ priv fn html(s: State) -> str { web.render_view<Msg> { v => draw(s, mut v) } }
 test "starts without forks, copies, archived projects and those that hardly use Blood" {
     let s = opened("")
     assert names(s) == "ann/chess bob/site cat/Zebra"
-    assert s.own == 3
-    assert html(s).contains("3 as of December 30, 2026.")
+    assert html(s).contains(">3 projects<")
+    assert html(s).contains("as of December 30, 2026")
 }
 
 test "the numbers of a filter leave that filter out" {
@@ -111,7 +111,12 @@ test "only addresses of the web become links, and text stays text" {
     let page = html(opened(""))
     assert page.contains("href=\"https://chess.example\"") && !page.contains("javascript:")
     assert page.contains("Serves \"pages\"") || page.contains("Serves &quot;pages&quot;")
-    assert html(opened("?q=zzz")).contains("No project matches all of these filters.")
+}
+
+test "an empty list says what emptied it: the search, or the filters too" {
+    let page = html(opened("?q=zzz"))
+    assert page.contains("No project matches this search.") && page.contains("Clear search")
+    for more in ["stars=10", "kind=web"] { assert html(opened("?q=zzz&$more")).contains("No project matches all of these filters.") }
 }
 
 test "a list that did not come, or only half, says so" {

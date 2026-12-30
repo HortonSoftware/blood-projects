@@ -30,8 +30,10 @@ All of it is written in Blood 0.0.28, in five parts:
 - `graph/` works out the map from that list, which the collector writes to `docs/map.json`: links, regions, their names and where
   each project lies
 - `site/` is the page: it filters, sorts, counts and draws. Its look, fonts and icons are in `site/files/`
-- `rack/` draws the test tubes
-- `start/` builds the page into `docs/`, which GitHub Pages serves from `main`
+- `rack/` draws the test tubes, one for each type of project
+- `masthead/` draws the header, a stamp of red ink with BUILT WITH BLOOD cut out of it in Anton's letters: `docs/masthead*.png`,
+  seven sizes in one line and four in two lines for phones
+- `start/` puts the header above the page and builds both into `docs/`, which GitHub Pages serves from `main`
 
 The page runs as WebAssembly on [blood-web](https://github.com/anomalyco/blood-web). The JavaScript in `site/files/js/` and
 `docs/js/` is blood-web's own loader, unchanged.
@@ -46,7 +48,7 @@ blood run start.main             # writes everything in docs/ except projects.js
 python3 -m http.server -d docs   # any web server will do; then open http://localhost:8000
 ```
 
-Edit `site/` and `rack/`, not `docs/`. After a change there, build and commit `docs/` too. New data needs no build.
+Edit `site/`, `rack/`, `masthead/` and `start/`, not `docs/`. `blood run start.masthead.main` draws only the header. After a change there, build and commit `docs/` too. New data needs no build.
 
 Before a commit:
 

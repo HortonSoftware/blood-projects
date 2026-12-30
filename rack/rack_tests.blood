@@ -140,7 +140,7 @@ test "tubes stand apart at one for every 90 pixels of a page" {
     for n in 1..=12u64 {
         let w = n.to_u32() * 30
         let dots = drawn(at_rest(Vec.filled(n, 1.0)), w, 70)
-        // Between two of them, under the upper board, there is nothing.
+        // Between two of them, under the rail, there is nothing.
         for i in 1..n { assert dots[30 * w.to_u64() + i * 30] == NOTHING }
     }
 }
