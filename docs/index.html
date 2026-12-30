@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; connect-src 'self'; img-src 'self' https://github.com https://avatars.githubusercontent.com; base-uri 'none'; form-action 'none'">
+<title>Projects built with Blood</title>
+<meta name="description" content="Browse the public GitHub projects that use the Blood programming language. Filter by type, packages used, stars, activity and licence.">
+<meta property="og:title" content="Projects built with Blood">
+<meta property="og:description" content="Browse and filter the public GitHub projects that use the Blood programming language.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://hortonsoftware.github.io/blood-projects/">
+<link rel="canonical" href="https://hortonsoftware.github.io/blood-projects/">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="preload" href="fonts/atkinson-next.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="projects.json" as="fetch" crossorigin>
+<link rel="stylesheet" href="styles.css">
+<script type="module" src="app.js"></script>
+</head>
+<body>
+<a class="skip" href="#results">Skip to projects</a>
+<header class="top">
+  <h1>Projects built with Blood</h1>
+  <p id="tally">Public GitHub repositories that use the <a href="https://blood-lang.org/">Blood language</a>.</p>
+</header>
+
+<section class="rack" aria-label="Type of project">
+  <div class="tubes" id="kinds" role="group" aria-label="Type of project"></div>
+</section>
+
+<main>
+  <div class="bar">
+    <label class="search"><span class="hidden">Search projects</span>
+      <input type="search" id="q" placeholder="Search names, descriptions and topics" autocomplete="off" spellcheck="false" enterkeyhint="search"></label>
+    <button type="button" id="open-filters" class="plain">Filters<span id="active-count"></span></button>
+    <label class="sort">Sort by
+      <select id="sort">
+        <option value="stars">Most stars</option>
+        <option value="new">Newest</option>
+        <option value="updated">Recently updated</option>
+        <option value="used">Most used by others</option>
+        <option value="lines">Most Blood code</option>
+        <option value="name">Name</option>
+      </select></label>
+  </div>
+
+  <div class="columns">
+    <div id="filters-home">
+      <form id="filters" aria-label="Filters">
+        <fieldset><legend>Stars</legend><div class="choices" id="stars"></div></fieldset>
+        <fieldset><legend>Updated</legend><div class="choices" id="active"></div></fieldset>
+        <fieldset class="packages"><legend>Uses Blood package</legend>
+          <input type="search" id="find-package" placeholder="Find a package" aria-label="Find a package" autocomplete="off" spellcheck="false">
+          <div class="scroll" id="packages" tabindex="-1"></div></fieldset>
+        <label class="line">Licence <select id="license"></select></label>
+        <label class="line">Blood version <select id="version"></select></label>
+        <fieldset><legend>Only show</legend><div class="checks" id="only"></div></fieldset>
+        <fieldset><legend>Also show</legend><div class="checks" id="also"></div></fieldset>
+      </form>
+    </div>
+    <section id="results" tabindex="-1" aria-label="Projects">
+      <div class="found"><p id="found">Loading projects</p><button type="button" id="clear" class="plain" hidden>Clear filters</button></div>
+      <p id="status" role="status" class="hidden"></p>
+      <ul id="list"></ul>
+      <button type="button" id="more" hidden>Show more</button>
+    </section>
+  </div>
+</main>
+
+<dialog id="sheet" aria-labelledby="sheet-title" closedby="any">
+  <div class="sheet-head"><h2 id="sheet-title">Filters</h2><form method="dialog"><button class="plain" id="done">Done</button></form></div>
+  <div id="filters-away"></div>
+</dialog>
+
+<footer>
+  <p>Unofficial. Line counts and part of the list come from <a href="https://github.com/anomalyco/blood-watch">Blood Watch</a>. <a href="https://github.com/HortonSoftware/blood-projects">Source on GitHub</a></p>
+</footer>
+<noscript><p class="noscript">This page needs JavaScript to list and filter projects.</p></noscript>
+</body>
+</html>
