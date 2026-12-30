@@ -104,7 +104,8 @@ asks. If too much could not be read, the old list is kept.
 
 The map starts from the one before, so everybody stays where they were and only new projects look for a place. It is made from
 nothing when the list has grown or shrunk by about a third since the last time. `blood run collect.main -- map` makes it again from
-`docs/projects.json`; delete `docs/map.json` first to get a new one from nothing, which takes about fifteen seconds.
+`docs/projects.json`; delete `docs/map.json` first to get a new one from nothing. That takes about two minutes, or fifteen seconds with
+`blood run --release collect.main -- map`.
 
 `graph/notes.blood` is where a person corrects the map: the name of a region, by its `slug` in `docs/map.json`, and the openings
 that somebody has read. An opening that isn't in there is never shown. After a map from nothing, look both lists over.
