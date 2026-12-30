@@ -41,11 +41,18 @@ pub struct Scene {
     priv order: Vec<u32> = []
     /// 0 to 4: under 10 stars, 10, 100, 1,000, 10,000 and more.
     priv size: Vec<u8> = []
+    /// What each project is a fork of, NOBODY for none; or empty.
+    pub parents: Vec<u32> = []
     /// What the filters let through.
     pub shown: Vec<bool> = []
+    /// They let nothing through: the map is then drawn dim, and as if all were there.
+    priv none: bool = false
     pub cam: Camera = Camera {}
     pub wide: f32 = 0.0
     pub high: f32 = 0.0
+    /// How much of the picture lies under buttons and texts, at its top and at its bottom. What is flown to comes between them.
+    pub cover_top: f32 = 0.0
+    pub cover_low: f32 = 0.0
     /// No flights and no gliding: for people who want no motion.
     pub still: bool = false
     priv flight: Option<Flight> = .None
@@ -209,7 +216,8 @@ priv fn heart(a: Atlas) -> Area {
 pub fn show(mut s: Scene, move shown: Vec<bool>) {
     if shown.len() != s.atlas.len() || shown == s.shown { return }
     s.shown = move shown
-    s.bodies = bodies(s.atlas, s.shown, s.full)
+    s.none = !s.shown.contains(true)
+    s.bodies = if s.none { s.ground.clone() } else { bodies(s.atlas, s.shown, s.full) }
     s.count()
     if s.hover is .Some(i) && !s.shown[i.to_u64()] { s.hover = .None }
 }
@@ -288,6 +296,12 @@ pub fn see_project(mut s: Scene, i: u32) {
     for at in 0..std.num.min(near.len(), 6) { all.push(near[at]) }
     s.see(all, 3.0, 9.0, .Some(i))
 }
+/// The whole map larger than the picture, which is higher than it is wide: its sides run out of it, and more names fit.
+pub fn see_filled(mut s: Scene) {
+    let all = s.whole()
+    s.fly(Camera { zoom: all.zoom * std.f32.clamp(s.high * 0.92 / (s.heart.high * all.zoom), 1.0, FILLED), ..all })
+}
+priv const FILLED: f32 = 2.3
 pub fn see_all(mut s: Scene, all: Vec<u32>) { s.see(all, 1.0, 12.0, .None) }
 pub fn see_region(mut s: Scene, r: u32) {
     if r.to_u64() >= s.atlas.regions.len() { return }
@@ -300,8 +314,8 @@ pub fn see_region(mut s: Scene, r: u32) {
         let (low, high) = (all.len() / 10, all.len() - 1 - all.len() / 10)
         let across = std.f32.max(1.0, xs[high] - xs[low]) * 1.5
         let down = std.f32.max(1.0, ys[high] - ys[low]) * 1.5
-        let zoom = std.f32.clamp(std.f32.min(s.wide * 0.8 / across, s.high * 0.8 / down), s.least() * 1.9, s.least() * 10.0)
-        s.fly(Camera { x: (xs[low] + xs[high]) / 2.0, y: (ys[low] + ys[high]) / 2.0, zoom })
+        let zoom = std.f32.clamp(std.f32.min(s.wide * 0.8 / across, s.room() * 0.8 / down), s.least() * 1.9, s.least() * 10.0)
+        s.fly(s.snug(Camera { x: (xs[low] + xs[high]) / 2.0, y: (ys[low] + ys[high]) / 2.0, zoom }))
         return
     }
     let to = s.atlas.regions[r.to_u64()]
@@ -311,9 +325,9 @@ pub fn see_gap(mut s: Scene, g: u32) {
     if g.to_u64() >= s.atlas.gaps.len() { return }
     let (p, q) = (s.atlas.gaps[g.to_u64()].a.to_u64(), s.atlas.gaps[g.to_u64()].b.to_u64())
     let (ax, ay, bx, by) = (s.atlas.regions[p].x, s.atlas.regions[p].y, s.atlas.regions[q].x, s.atlas.regions[q].y)
-    let room = std.f32.max(std.f32.abs(ax - bx) / s.wide, std.f32.abs(ay - by) / s.high)
+    let room = std.f32.max(std.f32.abs(ax - bx) / s.wide, std.f32.abs(ay - by) / s.room())
     let zoom = std.f32.clamp(0.42 / std.f32.max(room, 0.0001), s.least(), s.least() * 4.0)
-    s.fly(Camera { x: (ax + bx) / 2.0, y: (ay + by) / 2.0, zoom })
+    s.fly(s.snug(Camera { x: (ax + bx) / 2.0, y: (ay + by) / 2.0, zoom }))
 }
 
 /// Flies to where all of these are in the picture, between two degrees of nearness, with `mid` in the middle when there is one.
@@ -331,8 +345,24 @@ priv fn Scene.see(mut s: Scene, all: Vec<u32>, least: f32, most: f32, mid: Optio
     let (x, y) = if mid is .Some(i) { (s.atlas.xs[i.to_u64()], s.atlas.ys[i.to_u64()]) } else { ((left + right) / 2.0, (top + low) / 2.0) }
     let across = std.f32.max(1.0, 2.0 * std.f32.max(right - x, x - left))
     let down = std.f32.max(1.0, 2.0 * std.f32.max(low - y, y - top))
-    let zoom = std.f32.min(s.wide * 0.66 / across, s.high * 0.74 / down)
-    s.fly(Camera { x, y, zoom: std.f32.clamp(zoom, s.least() * least, s.least() * most) })
+    let zoom = std.f32.min(s.wide * 0.66 / across, s.room() * 0.74 / down)
+    let to = Camera { x, y, zoom: std.f32.clamp(zoom, s.least() * least, s.least() * most) }
+    // One that lies outside of all regions is not pushed out of the picture by them.
+    let inside = left >= s.heart.left && right <= s.heart.left + s.heart.wide && top >= s.heart.top && low <= s.heart.top + s.heart.high
+    s.fly(if mid is .None && inside { s.snug(to) } else { s.lifted(to) })
+}
+/// How high the part of the picture is that nothing lies over.
+priv fn Scene.room(s: Scene) -> f32 { std.f32.max(s.high * 0.35, s.high - s.cover_top - s.cover_low) }
+/// The same place in the middle of that part.
+priv fn Scene.lifted(s: Scene, c: Camera) -> Camera { Camera { y: c.y - (s.cover_top - s.cover_low) / 2.0 / c.zoom, ..c } }
+/// The same place, but no part of the picture stays empty while the regions are cut off at the other side.
+priv fn Scene.snug(s: Scene, c: Camera) -> Camera {
+    let across = s.wide / 2.0 / c.zoom
+    let down = s.room() / 2.0 / c.zoom
+    let h = s.heart
+    let x = if across * 2.0 >= h.wide { h.left + h.wide / 2.0 } else { std.f32.clamp(c.x, h.left + across, h.left + h.wide - across) }
+    let y = if down * 2.0 >= h.high { h.top + h.high / 2.0 } else { std.f32.clamp(c.y, h.top + down, h.top + h.high - down) }
+    s.lifted(Camera { x, y, zoom: c.zoom })
 }
 
 priv fn Scene.fly(mut s: Scene, to: Camera) {
@@ -366,6 +396,8 @@ pub fn shifted(mut s: Scene, dx: f32, dy: f32) {
     for f in mut s.fingers { f = Spot { x: f.x + dx, y: f.y + dy } }
     s.begun = Spot { x: s.begun.x + dx, y: s.begun.y + dy }
 }
+/// Whether a project, several, an opening or a region is open.
+pub fn Scene.any_open(s: Scene) -> bool { s.any_lit || s.opened is .Some(_) }
 /// Whether something is picked, and the rest is dim.
 pub fn Scene.lit_up(s: Scene) -> bool { s.any_lit }
 pub fn Scene.held_down(s: Scene) -> bool { !s.fingers.is_empty() }
@@ -465,6 +497,29 @@ pub fn step(mut s: Scene, seconds: f32) -> bool {
 /// Whether the next step moves the picture.
 pub fn Scene.moves(s: Scene) -> bool { s.flight is .Some(_) || (s.fingers.is_empty() && std.f32.hypot(s.speed.x, s.speed.y) > 14.0) }
 
+/// How many lines one project has, of facts and of guesses. The column says them all.
+priv const MOST_FACTS: u64 = 24
+priv const MOST_GUESSES: u64 = 16
+/// The links of a project that are drawn: none to its forks, which say nothing new and can be hundreds, and of the others those to the best known.
+fn Scene.told_of(s: Scene, i: u32) -> Vec<u32> {
+    let facts: Vec<u32> = []
+    let guesses: Vec<u32> = []
+    for at in s.atlas.links_of(i) {
+        let l = s.atlas.links[at.to_u64()]
+        if l.kind == USES && l.b == i && s.parents.len() > l.a.to_u64() && s.parents[l.a.to_u64()] == i { continue }
+        if l.kind == ALIKE { if guesses.len() < MOST_GUESSES { guesses.push(at) } } else { facts.push(at) }
+    }
+    if facts.len() > MOST_FACTS {
+        facts.sort_by_key { at =>
+            let o = s.atlas.links[at.to_u64()].other(i).to_u64()
+            (if s.shown[o] { 0u64 } else { 4_294_967_296 }) + (u32.MAX - s.stars[o]).to_u64()
+        }
+        facts.truncate(MOST_FACTS)
+    }
+    for at in guesses { facts.push(at) }
+    facts
+}
+
 /// What stands out follows from what is picked: one project, several, or two regions with a gap.
 pub fn pick(mut s: Scene, focus: Option<u32>, move picks: Vec<u32>, gap: Option<u32>) {
     let n = s.atlas.len()
@@ -479,7 +534,7 @@ pub fn pick(mut s: Scene, focus: Option<u32>, move picks: Vec<u32>, gap: Option<
     let between = if s.picks.len() > 1 { between(s.atlas, s.picks) } else { [] }
     for i in between { s.lit[i.to_u64()] = JOINED }
     for i in roots {
-        for at in s.atlas.links_of(i) {
+        for at in s.told_of(i) {
             let l = s.atlas.links[at.to_u64()]
             let o = l.other(i)
             // With several picked only what lies between them counts, or the picture is full of everybody's neighbours.

@@ -39,6 +39,14 @@ pub struct Chart {
     priv sent: bool = false
     /// Which of the long lists of links are shown whole.
     pub opened: Vec<u8> = []
+    /// What the address asked for and nobody here is called, in words for the column.
+    pub lost: str = ""
+    /// Projects that have words of both that are compared, when nothing else lies between them, and those words.
+    pub halves: Vec<(u32, str)> = []
+    /// A finger or a button of the mouse went down on the map: the focus that follows is not one from the keyboard.
+    priv touched: bool = false
+    /// The whole map was made to fill the screen.
+    priv filled: bool = false
     priv dots: Vec<u8> = []
 }
 
@@ -52,6 +60,8 @@ pub enum Do {
     Up(web.PointerEvent)
     Lost
     Zoom(f32)
+    /// The same from the keyboard, which marks the project in the middle.
+    KeyZoom(f32)
     Whole
     Nudge(f32, f32)
     Focused(bool)
@@ -67,6 +77,8 @@ pub enum Do {
     Close
     Add
     Remove(u32)
+    /// Two to compare at once.
+    Pair(u32, u32)
     Openings(bool)
     All(u8)
     Full
@@ -89,6 +101,8 @@ fn on_frame(mut s: State, seconds: f32, mut f: web.Frame) -> bool {
 }
 
 fn Chart.on_map(c: Chart) -> bool { c.ready && !c.list }
+/// Whether the list is what one sees: it was asked for, or there is no map.
+pub fn Chart.lists(c: Chart) -> bool { c.list || c.failed }
 /// Whether there is something to step back from.
 fn Chart.deep(c: Chart) -> bool { c.adding || c.full || c.scene.focus is .Some(_) || !c.scene.picks.is_empty() || c.scene.gap is .Some(_) || c.scene.opened is .Some(_) }
 /// Whether the column stands under the map and not beside it.
@@ -119,6 +133,8 @@ fn State.map_joined(mut s: State) -> bool {
     let letters: Vec<u8> = [std.num.min(p.name.len - p.slash, 200).to_u8() for p in s.data.projects]
     s.chart.scene = map.new(move a, [p.stars for p in s.data.projects], move letters)
     s.chart.scene.still = s.still
+    s.chart.scene.parents = Vec.filled(s.data.projects.len(), map.NOBODY)
+    for l in s.chart.scene.atlas.links { if l.kind == map.USES && forked(s.data, l.a, l.b) { s.chart.scene.parents[l.a.to_u64()] = l.b } }
     s.chart.ready = true
     s.map_filter()
     s.map_address()
@@ -138,7 +154,12 @@ fn State.map_filter(mut s: State) {
 
 fn State.name_of(s: State, i: u32) -> str { s.data.bit(s.data.projects[i.to_u64()].name).to_owned() }
 priv fn State.project_called(s: State, name: str) -> Option<u32> {
-    for i in 0..s.data.projects.len() { if s.data.bit(s.data.projects[i].name) == name { return .Some(i.to_u32()) } }
+    // GitHub takes capitals and small letters for the same.
+    let wanted = std.text.lower(name)
+    for i in 0..s.data.projects.len() {
+        let it = s.data.bit(s.data.projects[i].name)
+        if it.len() == wanted.len() && std.text.lower(it) == wanted { return .Some(i.to_u32()) }
+    }
     .None
 }
 
@@ -151,34 +172,70 @@ fn State.map_address(mut s: State) {
     let gap: Option<u32> = .None
     let opened: Option<u32> = .None
     let openings = false
+    let lost: Vec<str> = []
     for part in text.split("&") {
         let cut = part.find("=") ?? part.len()
         let value = if cut < part.len() { web.percent_decode(part[cut + 1..], true) } else { "" }
         match part[0..cut] {
             "view" => { list = value == "list" }
-            "at" => { if s.chart.ready { focus = s.project_called(value) } }
-            "pick" => { if s.chart.ready { for v in value.split(",") { if s.project_called(v) is .Some(i) && !picks.contains(i) && picks.len() < MOST_PICKS { picks.push(i) } } } }
-            "region" => { if s.chart.ready { opened = s.chart.scene.atlas.region_called(value) } }
+            "at" => { if s.chart.ready {
+                focus = s.project_called(value)
+                if focus is .None && value != "" { lost.push("$value is not in this list.") }
+            } }
+            "pick" => { if s.chart.ready { for v in value.split(",") {
+                if s.project_called(v) is .Some(i) { if !picks.contains(i) && picks.len() < MOST_PICKS { picks.push(i) } } else if v != "" { lost.push("$v is not in this list.") }
+            } } }
+            "region" => { if s.chart.ready {
+                opened = s.chart.scene.atlas.region_called(value)
+                if opened is .None && value != "" { lost.push("there is no region called $value now.") }
+            } }
             "openings" => {
                 openings = true
-                if s.chart.ready { gap = s.gap_called(value) }
+                if s.chart.ready {
+                    gap = s.gap_called(value)
+                    if gap is .None && value != "" { lost.push("this opening is not there any more.") }
+                }
             }
             _ => ()
         }
     }
+    let was_list = s.chart.list
     s.chart.list = list
     s.chart.openings = openings
+    s.chart.adding = false
+    s.chart.lost = std.text.join(lost, " ")
     if !s.chart.ready { return }
     if picks.len() == 1 {
         focus = .Some(picks[0])
         picks = []
     }
     let same = focus == s.chart.scene.focus && picks == s.chart.scene.picks && gap == s.chart.scene.gap && opened == s.chart.scene.opened
-    if same { return }
+    // What was chosen while the list was there has yet to be flown to.
+    if was_list && !list {
+        s.chart.runs = true
+        s.chart.stale = true
+    }
+    if same {
+        if s.chart.lost != "" { s.said = s.chart.lost.clone() }
+        return
+    }
     s.map_pick(focus, move picks, gap)
     map.open(mut s.chart.scene, opened)
     s.map_go()
-    s.said = s.map_said()
+    s.said = if s.chart.lost != "" { "${s.chart.lost} ${s.map_said()}" } else { s.map_said() }
+}
+/// Takes out of the address what leads nowhere.
+fn State.map_tidy(mut s: State, mut c: web.Cmds<Msg>) {
+    if s.chart.lost == "" { return }
+    let address = s.address_now()
+    if address == s.address { return }
+    s.address = address
+    c.navigate("${s.path}${s.address}", web.NavigateOptions { replace: true })
+}
+/// The parts of the address that only the map can read, as they are.
+priv fn State.unread(s: State) -> Vec<str> {
+    let text = if s.address.starts_with("?") { s.address[1..].clone() } else { s.address.clone() }
+    [part.clone() for part in text.split("&") if part.starts_with("at=") || part.starts_with("pick=") || part.starts_with("region=") || part == "openings" || part.starts_with("openings=")]
 }
 pub const MOST_PICKS: u64 = 6
 
@@ -206,6 +263,7 @@ fn State.address_now(s: State) -> str {
             } else { "openings" })
         }
     }
+    if !c.ready { for part in s.unread() { out.push(part.clone()) } }
     if c.list { out.push("view=list") }
     let rest = std.text.join(out, "&")
     if rest == "" { first } else if first == "" { "?$rest" } else { "$first&$rest" }
@@ -215,6 +273,7 @@ priv fn encoded_name(name: str) -> str { std.text.join([encoded(part) for part i
 
 /// Writes the address. Another project is another place, to which Back returns.
 priv fn State.map_write(mut s: State, mut c: web.Cmds<Msg>) {
+    s.chart.lost = ""
     let address = s.address_now()
     if address == s.address { return }
     s.address = address
@@ -225,8 +284,8 @@ priv fn State.map_write(mut s: State, mut c: web.Cmds<Msg>) {
 fn map_keys(mut sub: web.Subs<Msg>) {
     let o = web.ShortcutOptions { repeat: true }
     for (key, x, y) in [("ArrowLeft", -0.16f32, 0.0f32), ("ArrowRight", 0.16, 0.0), ("ArrowUp", 0.0, -0.16), ("ArrowDown", 0.0, 0.16)] { sub.shortcut(key, .Map(.Nudge(x, y)), o) }
-    for (key, by) in [("+", 1.5f32), ("=", 1.5), ("-", 0.667)] { sub.shortcut(key, .Map(.Zoom(by)), o) }
-    sub.shortcut("+", .Map(.Zoom(1.5)), web.ShortcutOptions { repeat: true, shift: true })
+    for (key, by) in [("+", 1.5f32), ("=", 1.5), ("-", 0.667)] { sub.shortcut(key, .Map(.KeyZoom(by)), o) }
+    sub.shortcut("+", .Map(.KeyZoom(1.5)), web.ShortcutOptions { repeat: true, shift: true })
     sub.shortcut("0", .Map(.Whole))
     sub.shortcut("Enter", .Map(.Middle))
 }
@@ -246,19 +305,28 @@ fn State.map_said(s: State) -> str {
 
 priv fn State.map_pick(mut s: State, focus: Option<u32>, move picks: Vec<u32>, gap: Option<u32>) {
     s.chart.opened = []
+    s.chart.halves = []
+    let two = picks.clone()
     map.pick(mut s.chart.scene, focus, move picks, gap)
+    if two.len() == 2 && map.between(s.chart.scene.atlas, two).is_empty() && map.joined(s.chart.scene.atlas, two[0], two[1]).is_empty() { s.chart.halves = s.halves_of(two[0], two[1]) }
     s.chart.stale = true
 }
-/// Moves the map to what is picked.
+/// Moves the map to what is picked, or to all of it.
 priv fn State.map_go(mut s: State) {
+    s.map_cover()
     let at = s.chart.scene.focus
     let gap = s.chart.scene.gap
     if !s.chart.scene.picks.is_empty() {
         let all = s.chart.scene.picks.clone()
         for i in map.between(s.chart.scene.atlas, all) { if all.len() < 16 { all.push(i) } }
         map.see_all(mut s.chart.scene, all)
-    } else if at is .Some(i) { map.see_project(mut s.chart.scene, i) } else if gap is .Some(g) { map.see_gap(mut s.chart.scene, g) } else if s.chart.scene.opened is .Some(r) { map.see_region(mut s.chart.scene, r) }
+    } else if at is .Some(i) { map.see_project(mut s.chart.scene, i) } else if gap is .Some(g) { map.see_gap(mut s.chart.scene, g) } else if s.chart.scene.opened is .Some(r) { map.see_region(mut s.chart.scene, r) } else { map.see_whole(mut s.chart.scene) }
     s.chart.runs = true
+}
+/// Says how much of the picture the buttons lie over, and over the whole screen the words along the bottom.
+priv fn State.map_cover(mut s: State) {
+    s.chart.scene.cover_top = if s.chart.full { 56.0 } else { 0.0 }
+    s.chart.scene.cover_low = if s.chart.full { 132.0 } else { 56.0 }
 }
 
 fn panel() -> web.Id { web.Id.root().child("panel") }
@@ -356,6 +424,8 @@ priv fn State.map_do(mut s: State, move m: Do, mut c: web.Cmds<Msg>) {
             s.chart.stale = true
             s.chart.wheels = false
             s.chart.full = false
+            // A flight that began while the list was there goes on.
+            if !list { s.chart.runs = true }
             if list { s.fill(mut c) }
             s.map_write(mut c)
             return
@@ -368,6 +438,7 @@ priv fn State.map_do(mut s: State, move m: Do, mut c: web.Cmds<Msg>) {
             if e.kind is .Mouse && e.button != 0 { c.skip_draw(); return }
             s.chart.finger = e.kind is .Touch
             s.chart.keys = false
+            s.chart.touched = !s.chart.focused
             s.point(e)
             map.down(mut s.chart.scene, s.chart.x, s.chart.y)
             s.hover(.None, .None)
@@ -401,7 +472,11 @@ priv fn State.map_do(mut s: State, move m: Do, mut c: web.Cmds<Msg>) {
             s.chart.drags = false
         }
         .Zoom(by) => {
-            s.chart.keys = s.chart.focused
+            map.zoom_middle(mut s.chart.scene, by)
+            s.chart.runs = true
+        }
+        .KeyZoom(by) => {
+            s.chart.keys = true
             map.zoom_middle(mut s.chart.scene, by)
             s.chart.runs = true
         }
@@ -416,8 +491,9 @@ priv fn State.map_do(mut s: State, move m: Do, mut c: web.Cmds<Msg>) {
         }
         .Focused(on) => {
             s.chart.focused = on
-            s.chart.keys = on && !s.chart.sent && !s.chart.scene.held_down()
+            s.chart.keys = on && !s.chart.sent && !s.chart.touched && !s.chart.scene.held_down()
             s.chart.sent = false
+            s.chart.touched = false
             if !s.chart.keys { s.hover(.None, .None) }
             s.chart.stale = true
         }
@@ -430,6 +506,8 @@ priv fn State.map_do(mut s: State, move m: Do, mut c: web.Cmds<Msg>) {
             s.chart.adding = false
             s.chart.wheels = false
             s.map_pick(.None, [], .None)
+            // The region that was open before has nothing to do with it.
+            map.open(mut s.chart.scene, .None)
             s.map_choose(i, true, mut c)
             s.chart.sent = true
             c.focus(the_map())
@@ -479,6 +557,14 @@ priv fn State.map_do(mut s: State, move m: Do, mut c: web.Cmds<Msg>) {
             s.map_write(mut c)
             s.look_at(mut c)
         }
+        .Pair(a, b) => {
+            map.open(mut s.chart.scene, .None)
+            s.chart.openings = false
+            s.map_pick(.None, [a, b], .None)
+            s.map_go()
+            s.map_write(mut c)
+            s.look_at(mut c)
+        }
         .Openings(on) => {
             map.open(mut s.chart.scene, .None)
             s.chart.openings = on
@@ -489,6 +575,9 @@ priv fn State.map_do(mut s: State, move m: Do, mut c: web.Cmds<Msg>) {
         .Full => {
             s.chart.full = !s.chart.full
             s.chart.stale = true
+            s.map_cover()
+            // It is flown to once the picture has its new size.
+            s.chart.filled = !s.chart.scene.any_open() && s.chart.scene.near() < 1.9
             // Out of it, the page stands where it was before: at the map.
             if !s.chart.full { s.look_at(mut c) }
         }
@@ -584,6 +673,12 @@ priv fn State.told(mut s: State, text: str, mut c: web.Cmds<Msg>) {
         map.resize(mut s.chart.scene, all[2], all[3])
         s.chart.sharp = std.f32.clamp(all[5] / 10.0, 1.0, 3.0)
         s.chart.stale = true
+        if s.chart.filled {
+            s.chart.filled = false
+            s.map_cover()
+            if s.chart.full { map.see_filled(mut s.chart.scene) } else { map.see_whole(mut s.chart.scene) }
+            s.chart.runs = true
+        } else if !first && s.chart.scene.any_open() && s.chart.full { s.map_go() }
         // An address that names a project opens there, without a flight from the whole map.
         if first && (s.chart.scene.focus is .Some(_) || !s.chart.scene.picks.is_empty() || s.chart.scene.gap is .Some(_) || s.chart.scene.opened is .Some(_)) {
             s.chart.scene.still = true
@@ -628,7 +723,7 @@ priv fn State.map_paint(mut s: State, mut c: web.Cmds<Msg>) {
     on.line_join(1)
     on.line_width(5.0)
     on.stroke_style("#0a0a0a")
-    for style in [map.PART, map.REGION, map.NAME, map.STRONG, map.CHOSEN] {
+    for style in [map.QUIET, map.PART, map.REGION, map.NAME, map.STRONG, map.CHOSEN] {
         let begun = false
         let size: u8 = 99
         for n in scene.names {
@@ -636,9 +731,9 @@ priv fn State.map_paint(mut s: State, mut c: web.Cmds<Msg>) {
             if !begun {
                 begun = true
                 on.font("500 15px Cond, monospace")
-                on.fill_style(match style { map.PART => "#c9c5c0", map.REGION => "#ffffff", map.NAME => "#c4c0bb", map.STRONG => "#ffffff", _ => "#0a0a0a" })
+                on.fill_style(match style { map.QUIET => "#8e8c8a", map.PART => "#c9c5c0", map.REGION => "#ffffff", map.NAME => "#c4c0bb", map.STRONG => "#ffffff", _ => "#0a0a0a" })
             }
-            if style == map.REGION || style == map.PART {
+            if style == map.REGION || style == map.PART || style == map.QUIET {
                 let lines = map.lines(scene.atlas.regions[n.of.to_u64()].name, n.short)
                 let (letter, _, large) = map.SIZES[n.size.to_u64()]
                 if n.size != size {
@@ -667,12 +762,31 @@ priv fn State.map_paint(mut s: State, mut c: web.Cmds<Msg>) {
                 on.fill_style("#e2203c")
                 on.fill_rect(n.left - 5.0, n.top - 1.0, n.wide + 10.0, n.high + 2.0)
                 on.fill_style("#0a0a0a")
-            } else { on.stroke_text(text, n.left, n.top + n.high / 2.0) }
+            } else {
+                // Lines end beside a name and do not go through it.
+                if scene.lit_up() {
+                    on.fill_style("rgba(10,10,10,0.82)")
+                    on.fill_rect(n.left - 2.0, n.top + 1.0, n.wide + 4.0, n.high - 2.0)
+                    on.fill_style(if style == map.NAME { "#c4c0bb" } else { "#ffffff" })
+                }
+                on.stroke_text(text, n.left, n.top + n.high / 2.0)
+            }
             on.fill_text(text, n.left, n.top + n.high / 2.0)
         }
     }
+    if scene.whereabouts() is .Some(r) { corner(scene.atlas.regions[r.to_u64()].name, mut on) }
     if scene.hover is .Some(i) && scene.focus != .Some(i) && !scene.picks.contains(i) && !s.chart.drags { s.hint(i, mut on) }
     c.canvas2d("#names", on.to_vec())
+}
+
+/// Near, the name of the big region around it stands in a corner.
+priv fn corner(name: str, mut on: web.Canvas2d) {
+    let (letter, _, large) = map.SIZES[2]
+    on.fill_style("#0a0a0a")
+    on.fill_rect(10.0, 10.0, name.len().to_f32() * letter + 16.0, 25.0)
+    on.font("500 ${large}px Cond, monospace")
+    on.fill_style("#a2a2a2")
+    on.fill_text(std.text.upper(name), 18.0, 22.5)
 }
 
 /// A dark block beside the project under the pointer: its name, its stars, and what it says of itself in at most two lines.

@@ -20,6 +20,8 @@ pub struct Found {
     pub only: [u32; 4] = [0, 0, 0, 0]
     /// How many each would add to what is there.
     pub also: [u32; 4] = [0, 0, 0, 0]
+    /// How many are hidden for more than one of these reasons, so that none of them alone would add them.
+    pub deep: u32 = 0
 }
 
 pub fn find(d: Data, p: Pick, order: [u32]) -> Found {
@@ -49,7 +51,9 @@ pub fn find(d: Data, p: Pick, order: [u32]) -> Found {
 
         if fails & ~BY_KIND == 0 { for k in 0..out.kinds.len() { if x.kinds >> k.to_u16() & 1 == 1 { out.kinds[k] += 1 } } }
         if fails & ~BY_ALSO == 0 && hidden != 0 {
-            for a in 0..ALSO.len() { if hidden & ALSO[a].2 != 0 && hidden & ~also & ~ALSO[a].2 == 0 { out.also[a] += 1 } }
+            let alone = false
+            for a in 0..ALSO.len() { if hidden & ALSO[a].2 != 0 && hidden & ~also & ~ALSO[a].2 == 0 { out.also[a] += 1; alone = true } }
+            if !alone && fails != 0 { out.deep += 1 }
         }
         if fails != 0 { continue }
         out.shown.push(i)

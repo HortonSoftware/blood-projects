@@ -120,9 +120,66 @@ test "a map that did not come, or belongs to another list, leaves the list" {
     let s = opened("")
     let _ = after(mut s, .Mapped(.Ok(web.Response { status: 404 })))
     assert s.chart.failed && !s.chart.ready
-    let _ = after(mut s, .Map(.View(true)))
-    assert html(s).contains("A chess engine")
+    // The list is there at once, and says why.
+    assert html(s).contains("A chess engine") && html(s).contains("the list has the same projects.")
     let s = opened("")
     let _ = after(mut s, .Mapped(.Ok(web.Response { body: std.bytes.of_str(std.text.replace(MAP, "2026-12-30", "2026-12-29")) })))
     assert s.chart.failed
+}
+
+test "a search says what the filters hide of it, in both views, and shows it in one press" {
+    for view in ["", "?view=list"] {
+        let s = mapped(view)
+        let _ = after(mut s, .Typed("chess"))
+        let _ = after(mut s, .Search)
+        // dan/chess is a fork with hardly any Blood in it.
+        assert s.found.shown.len() == 1 && html(s).contains("1 more is hidden for two reasons")
+        let _ = after(mut s, .Reveal(0))
+        assert s.found.shown.len() == 1 && html(s).contains("1 more is under 10% Blood. ") && html(s).contains("show it")
+        let _ = after(mut s, .Reveal(1))
+        assert s.found.shown.len() == 2 && !html(s).contains("more is")
+        let _ = after(mut s, .Clear)
+        let _ = after(mut s, .Typed("chess"))
+        let _ = after(mut s, .Search)
+        let _ = after(mut s, .Reveal(4))
+        assert s.pick.also == [0, 1, 2, 3] && s.found.shown.len() == 2
+    }
+}
+
+test "what an address asks for and is not there is said once, and capitals make no difference" {
+    let s = mapped("?at=no/body")
+    assert html(s).contains("no/body is not in this list.")
+    let _ = after(mut s, .Map(.Choose(0)))
+    assert !html(s).contains("no/body")
+    assert html(mapped("?region=nowhere")).contains("there is no region called nowhere now.")
+    assert mapped("?at=ANN/Chess").address_now() == "?at=ann/chess"
+}
+
+test "until the map is there the address keeps what only the map can read" {
+    let s = opened("?at=ann/chess")
+    let c = after(mut s, .Kind(2))
+    assert gone(c) == "/blood-projects/?kind=games&at=ann/chess"
+    let _ = after(mut s, .Mapped(.Ok(web.Response { body: std.bytes.of_str(MAP) })))
+    assert s.chart.scene.focus == .Some(0) && s.address_now() == "?kind=games&at=ann/chess"
+}
+
+test "Back ends the choosing of another project" {
+    let s = mapped("?at=ann/chess")
+    let _ = after(mut s, .Map(.Add))
+    assert s.chart.adding
+    let _ = after(mut s, .Address("/blood-projects/"))
+    assert !s.chart.adding
+}
+
+test "an opening that is pressed names the best known of both sides, and compares them" {
+    let s = mapped("?openings=boards/servers")
+    let page = html(s)
+    assert page.contains("compare chess and site") && page.contains("bob/")
+    let c = after(mut s, .Map(.Pair(0, 1)))
+    assert gone(c) == "/blood-projects/?pick=ann/chess,bob/site"
+}
+
+test "a word is found only where it stands alone" {
+    let d = Data { text: "a chess engine for chessboards", projects: [Project { words: Bit { at: 0, len: 30 } }] }
+    assert says(d, 0, "chess") && says(d, 0, "chess engine") && !says(d, 0, "chessb") && !says(d, 0, "board")
 }

@@ -5,9 +5,10 @@ namespace site
 fn views(s: State, mut v: web.View<Msg>) {
     v.nav(class: "views", label: "View") { v =>
         for (list, name) in [(false, "Map"), (true, "List")] {
-            let on = s.chart.list == list
+            let on = s.chart.lists() == list
             v.el("button", key: name, class: if on { "on" } else { "" }) { v =>
                 v.attr("type", "button")
+                if !list && s.chart.failed { v.attr("disabled", "") }
                 if on { v.aria(.Current("page")) }
                 v.on_click(.Map(.View(list)))
                 v.text(name)
@@ -17,7 +18,7 @@ fn views(s: State, mut v: web.View<Msg>) {
 }
 
 fn chart(s: State, mut v: web.View<Msg>) {
-    v.main(class: "mapped") { v =>
+    v.main(id: "projects", class: "mapped", tab: .Skip) { v =>
         v.div(key: "frame", class: if s.chart.full { "frame full" } else { "frame" }) { v =>
             picture(s, mut v)
             if s.chart.full { strip(s, mut v) }
@@ -74,7 +75,7 @@ priv fn picture(s: State, mut v: web.View<Msg>) {
         }
         v.span(key: "sharp", class: "sharp", decorative: true) { _ => () }
         if !s.chart.ready {
-            let note = if s.phase == .Failed { FAILED } else if s.chart.failed { "the map didn't load. the list has the same projects." } else { "loading the map." }
+            let note = if s.phase == .Failed { FAILED } else { "loading the map." }
             v.p(class: "wait") { v => v.text(note) }
         }
     }
@@ -128,6 +129,13 @@ priv fn column(s: State, mut v: web.View<Msg>) {
         v.p(class: "note") { v => v.text("pick the next project on the map, or search for it.") }
         words_button(mut v, "stop", "stop", .Map(.Add))
     }
+    if s.chart.lost != "" {
+        v.p(key: "lost", class: "note lost") { v => v.text(s.chart.lost) }
+        if std.text.lower(s.chart.lost).starts_with("anomalyco/blood is") { v.p(key: "itself", class: "words") { v =>
+            v.text("it is the language itself: ")
+            out_link(mut v, "https://github.com/anomalyco/blood", "") { v => v.text("github ↗") }
+        } }
+    }
     if s.pick.q != "" { matches(s, mut v) } else if c.picks.len() > 1 { several(s, mut v) } else if c.focus is .Some(i) { one(s, i, mut v) } else if s.chart.adding { return } else if c.opened is .Some(r) { area(s, r, mut v) } else { places(s, mut v) }
 }
 
@@ -165,6 +173,7 @@ priv fn starred(s: State, i: u32) -> str {
 priv fn matches(s: State, mut v: web.View<Msg>) {
     tally(s, "stamp", "clear-map", mut v)
     if s.found.shown.is_empty() { v.p(class: "words") { v => v.text("nothing on the map matches this.") } }
+    if hides_any(s) { v.div(key: "unseen", class: "unseen") { v => unseen(s, mut v) } }
     let all = s.matched(20)
     v.ul(class: "links told") { v => for i in all { item(mut v, "m$i") { v => told_of(s, i, starred(s, i), mut v) } } }
     if s.found.shown.len() > all.len() { v.p(class: "words") { v => v.text("${grouped(s.found.shown.len() - all.len())} more on the map and in the list.") } }
@@ -303,9 +312,23 @@ priv fn openings(s: State, gaps: Vec<u32>, mut v: web.View<Msg>) {
                 }
                 v.p { v => v.text(both(gap.have.to_u64(), gap.near.len(), gap.expect.to_u64())) }
                 if !gap.near.is_empty() { v.ul(class: "links told") { v => for i in gap.near { item(mut v, "n$i") { v => told_of(s, i, "", mut v) } } } }
+                if on { sides(s, gap, mut v) }
             }
         }
     }
+}
+
+/// The best known of an opening's two sides, which are what one would put together.
+priv fn sides(s: State, gap: map.Gap, mut v: web.View<Msg>) {
+    let c = s.chart.scene
+    for r in [gap.a, gap.b] {
+        part(mut v, "side-$r", "side") { v =>
+            v.ul(class: "links regions") { v => item(mut v, "to-$r") { v => region_to(s, r, mut v) } }
+            v.ul(class: "links told") { v => for i in c.members(r, 3) { item(mut v, "s$i") { v => told_of(s, i, starred(s, i), mut v) } } }
+        }
+    }
+    let (a, b) = (c.members(gap.a, 1), c.members(gap.b, 1))
+    if a.len() == 1 && b.len() == 1 && a[0] != b[0] { v.div(class: "acts") { v => words_button(mut v, "pair", "compare ${s.short_name(a[0])} and ${s.short_name(b[0])}", .Map(.Pair(a[0], b[0]))) } }
 }
 
 /// How many projects have words of both sides of an opening, before the few of them that are shown.
@@ -476,7 +499,7 @@ priv fn several(s: State, mut v: web.View<Msg>) {
         let own = [t.clone() for t in all[n] if everyone([m.to_u32() for m in 0..all.len() if m != n], { m => !all[m.to_u64()].contains(t) })]
         if own.is_empty() { continue }
         part(mut v, "own${picks[n]}", "group") { v =>
-            v.h3 { v => v.text("Only ${s.short_name(picks[n])}") }
+            v.h3 { v => v.text("Only ${s.told_apart(picks[n], picks)}") }
             said_traits(mut v, own)
         }
     }
@@ -498,17 +521,62 @@ priv fn between_them(s: State, mut v: web.View<Msg>) {
         if why.len() > 1 { common.push((i, why)) }
     }
     let ways = map.ways(c.atlas, picks)
+    if straight.is_empty() && common.is_empty() && ways.is_empty() {
+        if s.chart.halves.is_empty() { return }
+        part(mut v, "halves", "group") { v =>
+            v.h3 { v => v.text("Words of both") }
+            v.ul(class: "links told") { v => for (i, w) in s.chart.halves { item(mut v, "h$i") { v => told_of(s, i, w, mut v) } } }
+        }
+        return
+    }
     v.div(key: "between", class: "group") { v =>
         v.h3 { v => v.text("Between them") }
-        if straight.is_empty() && common.is_empty() && ways.is_empty() { v.p { v => v.text("nothing listed here lies between them.") } }
         for (x, y) in straight { v.ul(class: "links way") { v => path(s, [x, y], mut v) } }
-        for at in 0..std.num.min(common.len(), 6) {
+        for at in 0..std.num.min(common.len(), map.MOST_BETWEEN) {
             let (i, why) = common[at]
             for n in 1..why.len() { v.ul(class: "links way") { v => path(s, [why[0].0, i, why[n].0], mut v) } }
         }
         for w in ways { v.ul(class: "links way") { v => path(s, w, mut v) } }
     }
 }
+/// The name of one that is compared; with its owner when another is called the same.
+priv fn State.told_apart(s: State, i: u32, all: Vec<u32>) -> str {
+    for o in all { if o != i && s.short_name(o) == s.short_name(i) { return s.name_of(i) } }
+    s.short_name(i)
+}
+
+/// Projects that say something that only the one says and something that only the other says, those with the rarest words first.
+fn State.halves_of(s: State, a: u32, b: u32) -> Vec<(u32, str)> {
+    let terms = s.chart.scene.atlas.terms
+    let (p, q) = (traits_of(s, a, terms), traits_of(s, b, terms))
+    let words = [[t.1.clone() for t in p if t.0 == 2 && !q.contains(t)], [t.1.clone() for t in q if t.0 == 2 && !p.contains(t)]]
+    // Who says each word. One that very many say, or that nobody else does, joins nothing.
+    let best: Vec<Vec<(u32, u32)>> = [Vec.filled(s.data.projects.len(), (u32.MAX, 0)) for side in words]
+    for side in 0u64..2 {
+        for w in 0..words[side].len() {
+            let who = [i for i in s.found.shown if i != a && i != b && says(s.data, i, words[side][w])]
+            if who.is_empty() || who.len() > COMMON_WORD { continue }
+            for i in who { if who.len().to_u32() < best[side][i.to_u64()].0 { best[side][i.to_u64()] = (who.len().to_u32(), w.to_u32()) } }
+        }
+    }
+    let both = [i for i in s.found.shown if best[0][i.to_u64()].0 != u32.MAX && best[1][i.to_u64()].0 != u32.MAX]
+    both.sort_by_key { i => best[0][i.to_u64()].0.to_u64() * best[1][i.to_u64()].0.to_u64() }
+    [(both[n], "${words[0][best[0][both[n].to_u64()].1.to_u64()]} + ${words[1][best[1][both[n].to_u64()].1.to_u64()]}") for n in 0..std.num.min(both.len(), 4)]
+}
+priv const COMMON_WORD: u64 = 250
+/// Whether a project says a word, whole and not as a part of another.
+fn says(d: Data, i: u32, word: str) -> bool {
+    let b = d.projects[i.to_u64()].words
+    let (from, to) = (b.at.to_u64(), (b.at + b.len).to_u64())
+    let at = from
+    while std.text.find_sub_in(d.text, at, to, word) is .Some(n) {
+        let end = n + word.len()
+        if (n == from || !is_plain(d.text.byte(n - 1))) && (end >= to || !is_plain(d.text.byte(end))) { return true }
+        at = n + 1
+    }
+    false
+}
+
 /// A way from project to project, one under the other. The stroke between two is that of their line on the map.
 priv fn path(s: State, all: Vec<u32>, mut v: web.View<Msg>) {
     for at in 0..all.len() {
@@ -516,7 +584,7 @@ priv fn path(s: State, all: Vec<u32>, mut v: web.View<Msg>) {
         let kind = if at == 0 { "" } else if s.is_fact(all[at - 1], i) { "fact" } else { "guess" }
         v.li(class: kind) { v =>
             if at > 0 { v.span(class: "why") { v => v.text(s.why_step(all[at - 1], i) ?? "about the same thing?") } }
-            if s.chart.scene.picks.contains(i) { v.el("strong") { v => v.text(s.short_name(i)) } } else { told_of(s, i, "", mut v) }
+            if s.chart.scene.picks.contains(i) { v.el("strong") { v => v.text(s.told_apart(i, s.chart.scene.picks)) } } else { told_of(s, i, "", mut v) }
         }
     }
 }

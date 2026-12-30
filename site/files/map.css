@@ -9,12 +9,13 @@
 :is(.views, .tabs) .on::after { height: 3px; bottom: -1px; background: var(--red); filter: url(#ink-line) }
 .page:has(.mapped) #open-filters { display: block }
 #type { max-width: 21ch }
+@media (min-width: 90rem) { #type { max-width: 30ch } }
 
 /* ---- the map: beside its column, out to the edge of the window, and once scrolled to as high as the window has room for ---- */
 .mapped { display: grid; grid-template-columns: 280px minmax(0, 1fr); gap: 0 37px; height: max(420px, calc(100dvh - var(--bar) - 18px)); margin-top: 12px }
 /* A choice in the column brings the map wholly into sight. */
 @media (prefers-reduced-motion: no-preference) { :root:has(.mapped) { scroll-behavior: smooth } }
-.frame { grid-area: 1 / 2; position: relative; min-height: 0; margin-right: calc((var(--wide) - 100vw) / 2) }
+.frame { background: #0a0a0a; forced-color-adjust: none; grid-area: 1 / 2; position: relative; min-height: 0; margin-right: calc((var(--wide) - 100vw) / 2) }
 #map { position: absolute; inset: 0; overflow: hidden; cursor: grab; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; touch-action: pan-y; outline-offset: -3px; scroll-margin-block: 0 2px }
 #map.over { cursor: pointer }
 #map.drags { cursor: grabbing }
@@ -89,8 +90,8 @@
 .picks li { position: relative; padding-right: 3ch }
 .picks .act { position: absolute; top: 4px; right: 0; width: 2.4ch; font-size: 18px }
 /* The stroke of a fact is whole, that of a guess is dotted: as their lines on the map. */
-.group:is(.fact, .guess) h3::before { content: ""; display: inline-block; width: 26px; height: 2px; margin-right: 1.2ch; vertical-align: .28em; background: var(--ink) }
-.group.guess h3::before { background: repeating-linear-gradient(90deg, var(--hot) 0 4px, transparent 4px 8px) }
+.group:is(.fact, .guess) h3::before { content: ""; display: inline-block; width: 26px; margin-right: 1.2ch; vertical-align: .28em; border-top: 2px solid var(--ink) }
+.group.guess h3::before { border-top: 2px dotted var(--hot) }
 /* A way from one to the other: each step hangs on the one above it by its stroke. */
 .way:is(ul) { height: auto; margin-top: 12px }
 .way li { position: relative; display: block; padding: 0 0 2px 18px; --to: var(--ink) 0 100% }
@@ -113,6 +114,11 @@
 .gaps > li > button { text-align: left; color: var(--ink) }
 .gaps > li > button i { font-style: normal; color: var(--red) }
 .gaps > li > button:hover { color: var(--hot) }
+.side { margin-top: 14px }
+.side > .regions { columns: auto }
+.side .regions .to { color: var(--hot) }
+.lost + .words { margin-bottom: 16px }
+.lost { margin-bottom: 16px }
 .gaps > li > p { color: var(--quieter); font-size: 14px }
 .copy .done, .copy[data-bw-copied] span:not(.done) { display: none }
 .copy[data-bw-copied] .done { display: inline; color: var(--ink) }
@@ -140,10 +146,13 @@
 /* Over the whole screen every finger moves the map, and what is open is said along its bottom. */
 .frame.full { position: fixed; inset: 0; z-index: 20; height: auto; margin: 0; background: var(--ground) }
 .frame.full #map { touch-action: none }
+.frame.full .zoom .full { display: block }
+/* What lies behind is not there for the keyboard either. */
+:root:has(.frame.full) :is(.top, .skip, .intro, .bar, #panel, footer) { visibility: hidden }
 .frame.full:has(.strip-of) .zoom { bottom: auto; top: 10px }
 :root:has(.frame.full) { overflow: hidden }
 .strip-of { position: absolute; inset: auto 0 0; padding: 14px 16px 16px; background: var(--panel) }
 .strip-of h2 { font: 500 20px/1.3 var(--head); color: var(--ink); overflow-wrap: anywhere }
 .strip-of p { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; color: var(--quiet); font-size: 14px }
-@media (pointer: coarse) { .zoom button { height: 42px } .zoom .in, .zoom .out { width: 42px } .links li { padding: 6px 0 } .way li { padding-block: 0 } .act, .acts a { padding-block: 4px } }
-@media (forced-colors: active) { :is(.views, .tabs) .on { outline: 2px solid Highlight } }
+@media (pointer: coarse) { .zoom button { height: 42px } .zoom .in, .zoom .out { width: 42px } .links li { padding-block: 6px } .way li { padding-block: 0 } .act, .acts a { padding-block: 4px } }
+@media (forced-colors: active) { :is(.views, .tabs) .on { outline: 2px solid Highlight } .way li::before, .way .why::before, .way :is(.to, strong)::before { forced-color-adjust: none } .frame button { border: 1px solid #767473; color: #fff } }

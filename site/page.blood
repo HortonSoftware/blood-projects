@@ -65,6 +65,8 @@ pub enum Msg {
     Sort(str)
     Wanted(str)
     Clear
+    /// One of ALSO, or all of them, from the line that says how many of them the search found.
+    Reveal(u8)
     More
     ToSearch
     Say
@@ -108,7 +110,7 @@ priv fn listen(s: State, mut sub: web.Subs<Msg>) {
     if s.waits { sub.after("typing-${s.typing}", std.time.millis(120), .Search) }
     if s.lists > 0 { sub.after("say-${s.lists}", std.time.millis(400), .Say) }
     if s.turned { sub.after("turn-${s.lists}", std.time.millis(60), .Turned) }
-    if s.moves && s.chart.list { sub.every("rack", std.time.millis(FRAME_MS), .Frame) }
+    if s.moves && s.chart.lists() { sub.every("rack", std.time.millis(FRAME_MS), .Frame) }
     if s.sheet == .Opening { sub.after("sheet", std.time.millis(150), .SheetIsOpen) }
     if s.chart.focused { map_keys(mut sub) }
     if s.sheet == .Away && s.chart.on_map() && s.chart.deep() { sub.shortcut("Escape", .Map(.Back)) }
@@ -123,11 +125,11 @@ priv fn on(mut s: State, move msg: Msg, mut c: web.Cmds<Msg>) {
     match move msg {
         .Loaded(r) => {
             s.loaded(move r, mut c)
-            let _ = s.map_joined()
+            if s.map_joined() { s.map_tidy(mut c) }
         }
         .Mapped(r) => {
             s.map_came(move r)
-            let _ = s.map_joined()
+            if s.map_joined() { s.map_tidy(mut c) }
         }
         .Map(m) => s.on_map(move m, mut c)
         .Type(id) => {
@@ -142,6 +144,7 @@ priv fn on(mut s: State, move msg: Msg, mut c: web.Cmds<Msg>) {
             s.ticks += 1
             s.renew(false, mut c)
             s.map_address()
+            s.map_tidy(mut c)
         }
         .Typed(text) => {
             s.pick.q = plain_spaces(text).trim()
@@ -191,6 +194,13 @@ priv fn on(mut s: State, move msg: Msg, mut c: web.Cmds<Msg>) {
         .Also(i) => {
             toggle(mut s.pick.also, i)
             s.renew(true, mut c)
+        }
+        .Reveal(i) => {
+            for a in 0..ALSO.len() { if (i.to_u64() == a || i.to_u64() == ALSO.len()) && !s.pick.also.contains(a.to_u8()) { s.pick.also.push(a.to_u8()) } }
+            s.ticks += 1
+            s.renew(true, mut c)
+            // The line it was in is gone.
+            c.focus(if s.chart.lists() { results() } else { panel() })
         }
         .Sort(id) => {
             for i in 0..SORTS.len() { if SORTS[i].0 == id { s.pick.sort = i.to_u8() } }
@@ -282,6 +292,7 @@ fn State.renew(mut s: State, by_hand: bool, mut c: web.Cmds<Msg>) {
     s.fill(mut c)
     s.map_filter()
     if !by_hand { return }
+    s.chart.lost = ""
     s.turned = true
     let address = s.address_now()
     if address != s.address {

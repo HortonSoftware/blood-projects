@@ -4,7 +4,7 @@ namespace site
 pub fn draw(s: State, mut v: web.View<Msg>) {
     v.div(class: "intro") { v => intro(s, mut v) }
     v.div(class: "bar", role: "search") { v => bar(s, mut v) }
-    if s.chart.list { listed(s, mut v) } else { chart(s, mut v) }
+    if s.chart.lists() { listed(s, mut v) } else { chart(s, mut v) }
     v.el("dialog", id: "sheet") { v =>
         v.attr("aria-labelledby", "sheet-title")
         v.attr("closedby", "any")
@@ -35,8 +35,9 @@ pub fn draw(s: State, mut v: web.View<Msg>) {
 
 /// The second view: the rack, and the list with its filters.
 priv fn listed(s: State, mut v: web.View<Msg>) {
+    if s.chart.failed && s.phase == .Ready { v.p(key: "no-map", class: "no-map", role: "status") { v => v.text("the map didn't load. the list has the same projects.") } }
     v.section(class: "rack", label: "Type of project") { v => tubes(s, mut v) }
-    v.main { v =>
+    v.main(id: "projects", tab: .Skip) { v =>
         v.div(class: "columns") { v =>
             v.div(id: "filters-home") { v => if s.sheet == .Away { filters(s, mut v) } }
             v.section(key: "results", id: "results", class: if s.turned { "turned" } else { "" }, label: "Projects", tab: .Skip) { v => list(s, mut v) }
@@ -131,7 +132,7 @@ priv fn bar(s: State, mut v: web.View<Msg>) {
         v.text("Filters")
         v.span(id: "active-count") { v => if s.pick.filters() > 0 { v.text(" (${s.pick.filters()})") } }
     }
-    if !s.chart.list {
+    if !s.chart.lists() {
         types(s, mut v)
         return
     }
@@ -164,6 +165,7 @@ priv fn list(s: State, mut v: web.View<Msg>) {
     v.ul(key: "list", id: "list") { v =>
         if s.phase != .Ready { return }
         if s.found.shown.is_empty() { v.li(class: "none") { v => v.text(if only_search(s.pick) { NOT_FOUND } else { NOTHING }) } }
+        if s.pick.q != "" && hides_any(s) { v.li(key: "hidden", class: "unseen") { v => unseen(s, mut v) } }
         for at in 0..s.drawn {
             let i = s.found.shown[at]
             v.memo(i.to_u64() + 1, look_of(s, i)) { v => row(s, i, mut v) }
@@ -186,6 +188,37 @@ fn tally(s: State, id: str, clear: str, mut v: web.View<Msg>) {
             v.attr("type", "button")
             v.on_click(.Clear)
             v.text(if only_search(s.pick) { "Clear search" } else { "Clear filters" })
+        }
+    }
+}
+/// How many more a search finds that are hidden until they are asked for, and the way to them.
+priv const UNSEEN: [(str, str); 4] = [("is a fork", "are forks"), ("is under 10% Blood", "are under 10% Blood"), ("is a copy of another project", "are copies of other projects"), ("is archived", "are archived")]
+fn hides_any(s: State) -> bool {
+    for a in 0..ALSO.len() { if s.found.also[a] > 0 && !s.pick.also.contains(a.to_u8()) { return true } }
+    s.found.deep > 0
+}
+fn unseen(s: State, mut v: web.View<Msg>) {
+    for a in 0..ALSO.len() {
+        let n = s.found.also[a].to_u64()
+        if n == 0 || s.pick.also.contains(a.to_u8()) { continue }
+        let (line, show) = ("unseen-$a", "show-$a")
+        v.p(key: line) { v =>
+            v.text("${grouped(n)} more ${if n == 1 { UNSEEN[a].0 } else { UNSEEN[a].1 }}. ")
+            v.el("button", key: show, class: "act") { v =>
+                v.attr("type", "button")
+                v.on_click(.Reveal(a.to_u8()))
+                v.text(if n == 1 { "show it" } else { "show them" })
+            }
+        }
+    }
+    let n = s.found.deep.to_u64()
+    if n == 0 { return }
+    v.p(key: "unseen-deep") { v =>
+        v.text("${grouped(n)} more ${if n == 1 { "is" } else { "are" }} hidden for two reasons, such as an archived fork. ")
+        v.el("button", key: "show-deep", class: "act") { v =>
+            v.attr("type", "button")
+            v.on_click(.Reveal(ALSO.len().to_u8()))
+            v.text("show all")
         }
     }
 }

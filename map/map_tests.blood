@@ -52,7 +52,10 @@ test "a map that points outside of itself is refused" {
 test "what lies between: common neighbours, or else the shortest way" {
     let a = small()
     assert between(a, [2, 3]) == [6]
-    assert between(a, [0, 3]) == [2, 6]
+    // 0 and 2 have only their owner in common, which is no way from one to the other.
+    assert between(a, [0, 3]).is_empty()
+    assert between(a, [1, 3]).is_empty()
+    assert between(a, [2, 6]).is_empty()
     assert between(a, [0, 5]).is_empty()
     assert between(a, [0, 1]).is_empty()
     assert joined(a, 1, 0).len() == 2 && joined(a, 0, 3).is_empty()
@@ -200,8 +203,29 @@ test "what is picked is drawn whatever the filters say" {
 }
 
 test "a way is said whole, with both its ends" {
-    assert ways(small(), [0, 3]) == [[0, 2, 6, 3]]
     assert ways(small(), [2, 3]).is_empty()
+    let a = try { read(std.bytes.of_str(SMALL.replace("\"alike\":[2,6,40,", "\"alike\":[0,2,50,2,6,40,").replace("\"why\":[1,-1,-1,", "\"why\":[1,-1,-1,1,-1,-1,")))? } catch { e => Atlas { taken: "${e.at} ${e.expected}" } }
+    assert ways(a, [0, 3]) == [[0, 2, 6, 3]]
+    // One step more and nothing is said.
+    assert ways(a, [1, 3]).is_empty()
+}
+
+test "no line is drawn to a fork, and it has no name" {
+    let s = scene()
+    pick(mut s, .Some(1), [], .None)
+    assert s.told_of(1).len() == 2
+    // 0 is a fork of 1.
+    s.parents = [1, NOBODY, NOBODY, NOBODY, NOBODY, NOBODY, NOBODY]
+    assert s.told_of(1).len() == 1
+}
+
+test "when the filters leave nothing, the map stays, and dim" {
+    let s = scene()
+    let before = picture(mut s)
+    show(mut s, Vec.filled(7, false))
+    let after = picture(mut s)
+    assert before != after
+    assert [b for b in after if b != after[0]].len() > 0
 }
 
 test "names never lie over each other" {

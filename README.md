@@ -108,7 +108,8 @@ nothing when the list has grown or shrunk by about a third since the last time. 
 `blood run --release collect.main -- map`.
 
 `graph/notes.blood` is where a person corrects the map: the name of a region, by its `slug` in `docs/map.json`, and the openings
-that somebody has read. An opening that isn't in there is never shown. After a map from nothing, look both lists over.
+that somebody has read. An opening that isn't in there is never shown. Two more lists there put a small region into another large one,
+and a project into another small one, where the words led astray. After a map from nothing, look both lists over.
 
 GitHub is asked through `gh`, so no token passes through this program. Blood Watch's list is downloaded with `curl`, which
 macOS, Windows and most Linux systems have. The GitHub login may be able to see private repositories:

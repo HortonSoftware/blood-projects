@@ -142,7 +142,7 @@ fn Scene.drawn(s: Scene, i: u64, near: f32) -> bool {
 priv const WIDE: [f32; 5] = [1.0, 1.5, 2.3, 3.6, 5.4]
 /// How many dots of the picture a project is wide.
 fn Scene.dots_wide(s: Scene, i: u64, near: f32) -> i64 {
-    let grown = std.f32.clamp(std.f32.sqrt(near) * 0.74, 0.8, 4.0)
+    let grown = std.f32.clamp(std.f32.sqrt(near) * 0.86, 0.8, 4.4)
     std.num.max(if s.few || s.is_kept[i] { 2 } else { 1 }, std.f32.round(WIDE[s.size[i].to_u64()] * grown).to_i64())
 }
 
@@ -174,7 +174,7 @@ priv const EDGE: f32 = 0.26
 priv fn Scene.paint_bodies(s: Scene, mut p: Sheet, near: f32) {
     let b = s.bodies
     // Far away the bodies are the picture. Near they are only the light that the projects are in.
-    let strength = (1.0 - 0.66 * std.f32.smoothstep(1.3, 5.0, near)) * (if s.any_lit { 0.5 } else { 1.0 })
+    let strength = (1.0 - 0.34 * std.f32.smoothstep(1.3, 5.0, near)) * (if s.none { 0.4 } else if s.any_lit { 0.78 } else { 1.0 })
     let step = 1.0 / (p.scale * b.side)
     let (most_x, most_y) = ((b.across - 1).to_f32() - 0.001, (b.down - 1).to_f32() - 0.001)
     let above: Vec<bool> = Vec.filled(p.wide.to_u64(), false)
@@ -292,7 +292,7 @@ priv fn Scene.paint_dots(s: Scene, mut p: Sheet, near: f32) {
             continue
         }
         if !s.drawn(i, near) { continue }
-        let ink = if s.any_lit { DARK } else { match s.size[i] { 0 => if near < 6.0 { DIM } else { RED }, 1 => RED, 2 => HOT, _ => WHITE } }
+        let ink = if s.any_lit { DIM } else { match s.size[i] { 0 => if near < 6.0 { DIM } else { RED }, 1 => RED, 2 => HOT, _ => WHITE } }
         disc(mut p, x, y, s.dots_wide(i, near), ink, !s.any_lit && near > 2.0)
     }
     if s.any_lit {

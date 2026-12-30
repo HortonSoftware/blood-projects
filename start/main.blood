@@ -63,7 +63,7 @@ priv fn page() -> str needs { std.sys.Fs } fails { std.sys.IoError } {
     let pictures = [Print { from: FROM[i], file: file("${masthead.name(masthead.WIDTHS[i])}.png")?, size: size("docs/${masthead.name(masthead.WIDTHS[i])}.png")? } for i in 0..FROM.len()]
     let head = web.Head {
         title: TITLE
-        description: "Browse the public GitHub projects that use the Blood programming language. Filter by type, packages used, stars, activity and licence."
+        description: "Browse the public GitHub projects that use the Blood programming language, on a map or as a list. Filter by type, packages used, stars, activity and licence."
         canonical: ADDRESS
         icon: "favicon.svg"
         color_scheme: "dark"
@@ -83,9 +83,9 @@ priv fn page() -> str needs { std.sys.Fs } fails { std.sys.IoError } {
     }
     web.page(head) { v =>
         inks(mut v)
-        v.link("#results", web.Attrs { class: "skip" }) { v => v.text("Skip to projects") }
-        v.el("noscript") { v => v.p(class: "noscript") { v => v.text("This page needs JavaScript and WebAssembly to list and filter projects.") } }
+        v.link("#projects", web.Attrs { class: "skip" }) { v => v.text("Skip to projects") }
         header(pictures, mut v)
+        v.el("noscript") { v => v.p(class: "noscript") { v => v.text("This page needs JavaScript and WebAssembly to list and filter projects.") } }
         v.mount(site.app(), web.MountOptions { src: wasm, class: "page" })
     }
 }
@@ -110,6 +110,8 @@ priv fn header(pictures: Vec<Print>, mut v: web.View<()>) {
         }
         v.h1(class: "art") { v => v.el("picture") { v =>
             let last = pictures.len() - 1
+            let small = pictures[6]
+            part(mut v, "source", [("media", "(max-height: 30rem) and (min-width: 34rem)"), ("srcset", small.file.clone()), ("width", "${small.size.0}"), ("height", "${small.size.1}")])
             for p in pictures[..last] {
                 part(mut v, "source", [("media", "(min-width: ${p.from}px)"), ("srcset", p.file.clone()), ("width", "${p.size.0}"), ("height", "${p.size.1}")])
             }

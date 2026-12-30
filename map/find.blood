@@ -31,7 +31,7 @@ pub fn Scene.far(s: Scene) -> bool { s.near() < 2.4 && !s.any_lit }
 pub fn Scene.at(s: Scene, x: f32, y: f32, reach: f32) -> Found {
     for n in s.names {
         if x < n.left - 3.0 || x > n.left + n.wide + 3.0 || y < n.top - 1.0 || y > n.top + n.high + 1.0 { continue }
-        return if n.style == REGION || n.style == PART { .Region(n.of) } else { .Project(n.of) }
+        return if n.style == REGION || n.style == PART || n.style == QUIET { .Region(n.of) } else { .Project(n.of) }
     }
     let (mx, my) = s.under(x, y)
     let far = (if s.far() { std.f32.min(reach, 9.0) } else { reach }) / s.cam.zoom
@@ -89,9 +89,12 @@ pub fn joined(a: Atlas, p: u32, q: u32) -> Vec<Link> {
     out
 }
 
+/// How many of those joined to two of them are told of.
+pub const MOST_BETWEEN: u64 = 6
 /// What lies between projects: those joined to two of them or more, and for two that have neither a link nor anybody in common the shortest way from one to the other.
 pub fn between(a: Atlas, picks: Vec<u32>) -> Vec<u32> {
-    let out = common(a, picks)
+    let all = common(a, picks)
+    let out = [all[i] for i in 0..std.num.min(all.len(), MOST_BETWEEN)]
     for w in ways(a, picks) { for i in w { if !out.contains(i) && !picks.contains(i) { out.push(i) } } }
     out
 }
@@ -112,7 +115,7 @@ pub fn ways(a: Atlas, picks: Vec<u32>) -> Vec<Vec<u32>> {
     }
     out
 }
-/// Those joined to two of them or more, the closest first.
+/// Those joined to two of them or more, the closest first. That somebody made both says nothing of what they have to do with each other.
 pub fn common(a: Atlas, picks: Vec<u32>) -> Vec<u32> {
     let near: Map<u32, (u32, u32)> = Map.new()
     for p in picks {
@@ -120,7 +123,7 @@ pub fn common(a: Atlas, picks: Vec<u32>) -> Vec<u32> {
         for at in a.links_of(p) {
             let l = a.links[at.to_u64()]
             let o = l.other(p)
-            if picks.contains(o) || seen.contains(o) { continue }
+            if l.kind == OWNER || picks.contains(o) || seen.contains(o) { continue }
             seen.push(o)
             let was = near.get_cloned(o) ?? (0, 0)
             near.insert(o, (was.0 + 1, was.1 + l.strength.to_u32()))
@@ -132,15 +135,16 @@ pub fn common(a: Atlas, picks: Vec<u32>) -> Vec<u32> {
     [x.1 for x in out]
 }
 
-/// The projects on the shortest way from one to another, without the two. Empty when there is none of at most six steps.
+/// The projects on the shortest way from one to another, without the two. Empty when there is none of at most three steps: a longer one goes from hand to hand and says nothing.
 priv fn way(a: Atlas, from: u32, to: u32) -> Vec<u32> {
     let back: Vec<u32> = Vec.filled(a.len(), NOBODY)
     back[from.to_u64()] = from
     let edge: Vec<u32> = [from]
-    for _ in 0..6u64 {
+    for _ in 0..3u64 {
         let next: Vec<u32> = []
         for i in edge {
             for at in a.links_of(i) {
+                if a.links[at.to_u64()].kind == OWNER { continue }
                 let o = a.links[at.to_u64()].other(i)
                 if back[o.to_u64()] != NOBODY { continue }
                 back[o.to_u64()] = i
