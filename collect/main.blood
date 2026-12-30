@@ -51,14 +51,14 @@ priv fn run(command: Command) needs { std.sys.Fs, std.sys.Stdio, std.sys.Process
     match command {
         .Refresh(o) => {
             check_login()?
-            fetch(FetchPlan { folder: ".cache", fresh: true })?
+            fetch(FetchPlan { folder: ".cache", fresh: true, list: "docs/projects.json" })?
             write_site(files_for(false), BuildOptions { report: true, force: o.force, only: false })?
         }
         .Fetch(o) => {
             let only = names_in(o.only ?? "")?
             if o.only.is_some() && only.is_empty() { fail Stop { why: "--only needs at least one owner/name" } }
             check_login()?
-            fetch(FetchPlan { folder: if only.is_empty() { ".cache" } else { ".cache/only" }, fresh: o.fresh, only })?
+            fetch(FetchPlan { folder: if only.is_empty() { ".cache" } else { ".cache/only" }, fresh: o.fresh, only, list: "docs/projects.json" })?
         }
         .Build(o) => write_site(files_for(o.only), o)?
         .Compare(o) => {
