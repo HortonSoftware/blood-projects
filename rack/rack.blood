@@ -1,0 +1,142 @@
+//! A rack of test tubes: how full each one is, how the blood in it moves, and which are picked. draw.blood makes the picture of it.
+namespace rack
+
+/// The longest that anything moves after the last change, in seconds.
+pub const LONGEST: f32 = 2.6
+
+/// One tube. Set it with `rack.set` and `rack.focus`; what is private is how it moves.
+@derive(Copy)
+pub struct Tube {
+    /// How full it is to be, and how full it is shown now, 0 to 1.
+    pub level: f32 = 0.0
+    pub shown: f32 = 0.0
+    pub picked: bool = false
+    pub hovered: bool = false
+    pub focused: bool = false
+    priv rise: f32 = 0.0
+    /// How the surface leans, and how it bulges in the middle, as shares of half the tube's width; and how fast both change.
+    priv lean: f32 = 0.0
+    priv lean_by: f32 = 0.0
+    priv bulge: f32 = 0.0
+    priv bulge_by: f32 = 0.0
+    /// How far it is pulled out of the rack, 0 to 1.
+    priv lift: f32 = 0.0
+    priv lift_by: f32 = 0.0
+    /// Seconds since the last change; and since bubbles began to rise, below 0 when there are none, and how many.
+    priv age: f32 = 0.0
+    priv fizz: f32 = -1.0
+    priv bubbles: u32 = 0
+    priv moves: bool = false
+}
+/// To which side the blood in eight tubes beside each other leans first.
+priv const SIDES: u64 = 0b01101001
+/// How far out of the rack it belongs: a finger lifts it a little, a pick more.
+priv fn Tube.aim(t: Tube) -> f32 { if t.picked { 1.0 } else if t.hovered { 0.5 } else { 0.0 } }
+
+pub struct Scene {
+    pub tubes: Vec<Tube>
+    /// Whether any tube is picked: then the others are dim.
+    pub any: bool
+}
+
+/// A rack of so many empty tubes.
+pub fn new(tubes: u64) -> Scene { Scene { tubes: Vec.filled(tubes, Tube {}), any: false } }
+
+/// How full tube `i` is to be, and whether it is picked and under a finger. The same again changes nothing, nor does a tube that is not there.
+pub fn set(mut scene: Scene, i: u64, level: f32, picked: bool, hovered: bool) {
+    if i >= scene.tubes.len() { return }
+    let to_be = if std.f32.is_nan(level) { 0.0 } else { std.f32.clamp(level, 0.0, 1.0) }
+    let t = scene.tubes[i]
+    let by = to_be - t.level
+    let to = t.aim()
+    t.level = to_be
+    t.picked = picked
+    t.hovered = hovered
+    // Neighbours do not lean the same way.
+    let side: f32 = if SIDES >> (i % 8) & 1 == 1 { 1.0 } else { -1.0 }
+    if by != 0.0 {
+        let hard = std.f32.min(1.0, 0.35 + std.f32.abs(by) * 1.4)
+        t.lean_by += side * hard * 5.5
+        t.bulge_by += std.f32.signum(by) * hard * 3.5
+        t.bubbles = 2 + (hard * 5.0).to_u32()
+        if t.fizz < 0.0 || t.fizz > 0.6 { t.fizz = 0.0 }
+    }
+    if t.aim() != to { t.lean_by += side * 1.6 }
+    if by != 0.0 || t.aim() != to {
+        t.age = 0.0
+        t.moves = true
+    }
+    scene.tubes[i] = t
+    scene.any = false
+    for t in scene.tubes { if t.picked { scene.any = true } }
+}
+
+/// Which tube the keyboard is on.
+pub fn focus(mut scene: Scene, on: Option<u64>) {
+    for i in 0..scene.tubes.len() { scene.tubes[i].focused = if on is .Some(at) { at == i } else { false } }
+}
+
+/// Moves everything on by so many seconds. True while something still moves: false means that no more pictures are needed.
+pub fn step(mut scene: Scene, seconds: f32) -> bool {
+    let left = if seconds > 0.0 { std.f32.min(seconds, LONGEST + 1.0) } else { 0.0 }
+    let moves = false
+    for i in 0..scene.tubes.len() {
+        let t = scene.tubes[i]
+        if !t.moves { continue }
+        // Springs want small steps, whatever the page's clock does.
+        let rest = left
+        while rest > 0.0 && t.moves {
+            t.move_on(std.f32.min(rest, 0.008))
+            rest -= 0.008
+        }
+        moves = moves || t.moves
+        scene.tubes[i] = t
+    }
+    moves
+}
+
+/// Everything where it belongs, at once: for people who want no motion.
+pub fn settle(mut scene: Scene) { for i in 0..scene.tubes.len() { scene.tubes[i] = scene.tubes[i].still() } }
+
+priv fn Tube.still(t: Tube) -> Tube {
+    Tube { level: t.level, shown: t.level, picked: t.picked, hovered: t.hovered, focused: t.focused, lift: t.aim() }
+}
+
+/// A spring pulls `at` to `to`: how fast it swings, and how much of that is lost. Gives the place and the speed after `dt`.
+priv fn pull(at: f32, by: f32, to: f32, fast: f32, loss: f32, dt: f32) -> (f32, f32) {
+    let v = by + ((to - at) * fast * fast - 2.0 * loss * fast * by) * dt
+    (at + v * dt, v)
+}
+
+priv fn Tube.move_on(mut t: Tube, dt: f32) {
+    let (shown, rise) = pull(t.shown, t.rise, t.level, 7.0, 0.8, dt)
+    t.shown = std.f32.clamp(shown, 0.0, 1.0)
+    t.rise = rise
+    let (lean, lean_by) = pull(t.lean, t.lean_by, 0.0, 12.0, 0.15, dt)
+    t.lean = std.f32.clamp(lean, -0.7, 0.7)
+    t.lean_by = lean_by
+    let (bulge, bulge_by) = pull(t.bulge, t.bulge_by, 0.0, 19.0, 0.16, dt)
+    t.bulge = std.f32.clamp(bulge, -0.4, 0.4)
+    t.bulge_by = bulge_by
+    let (lift, lift_by) = pull(t.lift, t.lift_by, t.aim(), 22.0, 0.6, dt)
+    t.lift = lift
+    t.lift_by = lift_by
+    t.age += dt
+    if t.fizz >= 0.0 {
+        t.fizz += dt
+        if t.fizz > BUBBLES_END { t.fizz = -1.0 }
+    }
+    let calm = near(t.shown - t.level, t.rise, 0.003) && near(t.lean, t.lean_by / 12.0, 0.025) && near(t.bulge, t.bulge_by / 19.0, 0.025) &&
+        near(t.lift - t.aim(), t.lift_by / 22.0, 0.05)
+    if (calm && t.fizz < 0.0) || t.age > LONGEST { t = t.still() }
+}
+priv fn near(a: f32, b: f32, much: f32) -> bool { std.f32.abs(a) < much && std.f32.abs(b) < much }
+
+/// A number from 0 to 1 that is always the same for the same two.
+@overflow(wrap)
+priv fn chance(x: u32, y: u32) -> f32 {
+    let n = (x + 11) * 374761393 + (y + 5) * 668265263
+    n = (n ^ (n >> 13)) * 1274126177
+    n = n ^ (n >> 16)
+    (n >> 8).to_f32() / 16777216.0
+}

@@ -1,0 +1,164 @@
+namespace rack
+
+priv fn drawn(s: Scene, w: u32, h: u32) -> Vec<u8> {
+    let out: Vec<u8> = []
+    draw(s, w, h, mut out)
+    out
+}
+priv fn count(dots: Vec<u8>, inks: [u8]) -> u64 {
+    let n: u64 = 0
+    for d in dots { for i in inks { if d == i { n += 1 } } }
+    n
+}
+priv fn at_rest(levels: Vec<f32>) -> Scene {
+    let s = new(levels.len())
+    for i in 0..levels.len() { set(mut s, i, levels[i], false, false) }
+    settle(mut s)
+    s
+}
+/// How many dots high the blood in tube `i` is in the picture: in the middle, where dry glass is black, down from the first dot that is not.
+priv fn height(s: Scene, i: u64, w: u32, h: u32) -> u64 {
+    let dots = drawn(s, w, h)
+    let p = plan(s.tubes.len(), w, h)
+    let x = middle(s.tubes.len(), w, i).to_u64()
+    let ground = p.ground.to_u64()
+    for y in p.under.to_u64()..ground { if dots[y * w.to_u64() + x] != BLACK { return ground - y } }
+    0
+}
+
+test "half as full is half as high" {
+    for size in [(400u32, 70u32), (420, 90), (360, 70), (1200, 140)] {
+        let full = height(at_rest([1.0]), 0, size.0 / 12, size.1)
+        assert full >= size.1.to_u64() / 2
+        for n in 1..=100u64 {
+            let level = n.to_f32() / 100.0
+            let high = height(at_rest([level]), 0, size.0 / 12, size.1)
+            assert high >= 1
+            // Within the half dot that rounding takes, and never less than one dot.
+            assert std.f32.abs(high.to_f32() - std.f32.max(1.0, level * full.to_f32())) <= 0.51
+        }
+    }
+}
+
+test "every tube of a rack stands to the same scale" {
+    let levels: Vec<f32> = [1.0, 0.75, 0.5, 0.25, 0.1, 0.02, 0.0, 1.0, 0.75, 0.5, 0.25, 0.0]
+    let s = at_rest(levels)
+    for i in 0..12u64 { assert height(s, i, 400, 70) == height(at_rest([levels[i]]), 0, 33, 70) }
+}
+
+test "nothing at zero, and a trace is seen" {
+    let red: [u8; 2] = [RED, DIM_RED]
+    assert count(drawn(at_rest(Vec.filled(12, 0.0)), 400, 70), red) == 0
+    let trace = drawn(at_rest([0.001]), 34, 70)
+    assert count(trace, [RED]) >= 4
+    // Blood that ran out leaves nothing.
+    let s = at_rest([1.0])
+    set(mut s, 0, 0.0, false, false)
+    while step(mut s, 0.016) {}
+    assert count(drawn(s, 34, 70), red) == 0
+}
+
+test "settle ends all motion" {
+    let s = new(12)
+    for i in 0..12u64 { set(mut s, i, i.to_f32() / 11.0, i == 3, i == 5) }
+    assert step(mut s, 0.1)
+    settle(mut s)
+    let before = drawn(s, 400, 70)
+    assert !step(mut s, 0.1)
+    assert drawn(s, 400, 70) == before
+    for t in s.tubes { assert t.shown == t.level }
+}
+
+test "motion ends by itself within three seconds, as if there had been none" {
+    for hz in [24.0f32, 60.0, 144.0] {
+        let s = new(12)
+        for i in 0..12u64 { set(mut s, i, i.to_f32() / 11.0, false, false) }
+        for _ in 0..20u64 { let _ = step(mut s, 1.0 / hz) }
+        // Changed again on the way.
+        for i in 0..12u64 { set(mut s, i, 1.0 - i.to_f32() / 11.0, i == 2, i == 4) }
+        let time: f32 = 0.0
+        while step(mut s, 1.0 / hz) {
+            time += 1.0 / hz
+            assert time < 3.0
+        }
+        assert time > 0.5
+        let still = s.clone()
+        settle(mut still)
+        assert drawn(s, 400, 70) == drawn(still, 400, 70)
+    }
+}
+
+test "the same again starts nothing, and a tube that is not there is no trouble" {
+    let s = at_rest([0.4, 0.6])
+    set(mut s, 0, 0.4, false, false)
+    set(mut s, 9, 1.0, true, true)
+    assert !step(mut s, 0.016)
+    assert !s.any
+    set(mut s, 1, 0.6, true, false)
+    assert s.any
+    assert step(mut s, 0.016)
+    set(mut s, 1, 0.6, false, false)
+    assert !s.any
+}
+
+test "strange numbers are held in" {
+    let s = new(3)
+    set(mut s, 0, std.f32.NAN, false, false)
+    set(mut s, 1, -4.0, false, false)
+    set(mut s, 2, std.f32.INFINITY, false, false)
+    let _ = step(mut s, std.f32.NAN)
+    let _ = step(mut s, -1.0)
+    assert !step(mut s, 1000.0)
+    assert s.tubes[0].shown == 0.0
+    assert s.tubes[1].shown == 0.0
+    assert s.tubes[2].shown == 1.0
+}
+
+test "when some are picked the others are dim" {
+    let s = at_rest([0.8, 0.8])
+    set(mut s, 1, 0.8, true, false)
+    settle(mut s)
+    let dots = drawn(s, 68, 70)
+    let bright: [u64; 2] = [0, 0]
+    for y in 0..70u64 { for x in 0..68u64 { if dots[y * 68 + x] == RED { bright[x / 34] += 1 } } }
+    assert bright[0] == 0
+    assert bright[1] > 100
+}
+
+test "the blood moves while it settles, with bubbles only then" {
+    let s = at_rest([0.8])
+    let calm = drawn(s, 34, 70)
+    set(mut s, 0, 0.7, false, false)
+    set(mut s, 0, 0.8, false, false)
+    let other: u64 = 0
+    while step(mut s, 0.016) { if drawn(s, 34, 70) != calm { other += 1 } }
+    assert other > 20
+    assert drawn(s, 34, 70) == calm
+}
+
+test "tubes stand apart at one for every 90 pixels of a page" {
+    for n in 1..=12u64 {
+        let w = n.to_u32() * 30
+        let dots = drawn(at_rest(Vec.filled(n, 1.0)), w, 70)
+        // Between two of them, under the upper board, there is nothing.
+        for i in 1..n { assert dots[30 * w.to_u64() + i * 30] == NOTHING }
+    }
+}
+
+test "any size draws" {
+    let sizes: [(u32, u32); 14] = [(1, 1), (0, 0), (0, 70), (70, 0), (1, 70), (400, 1), (2, 3), (5000, 10), (10, 5000), (13, 7), (31, 17), (7, 200), (401, 71), (900, 300)]
+    for n in [0u64, 1, 2, 12, 40] {
+        let s = new(n)
+        for i in 0..n { set(mut s, i, 1.0 - i.to_f32() / 40.0, i % 5 == 1, i % 3 == 0) }
+        focus(mut s, .Some(n / 2))
+        for _ in 0..3u64 {
+            let _ = step(mut s, 0.07)
+            for z in sizes {
+                let dots = drawn(s, z.0, z.1)
+                assert dots.len() == z.0.to_u64() * z.1.to_u64()
+                for d in dots { assert d <= DIM_PAPER }
+            }
+        }
+    }
+    assert drawn(new(1), 4_000_000_000, 4_000_000_000).len() == 0
+}

@@ -1,0 +1,87 @@
+//! What the tubes stand in: an upper board with holes, a lower one with hollows, two posts, and the light and shade on them.
+namespace rack
+
+priv fn boards(mut s: Sheet, p: Plan) {
+    let post = std.f32.max(1.0, std.f32.round(3.0 * p.k)).to_i64()
+    for y in p.under..p.shelf {
+        for x in 0..post {
+            let t: f32 = if x == 0 { 0.62 } else { 0.24 }
+            s.tone(x, y, t, GLASS)
+            s.tone(p.wide - 1 - x, y, if x == post - 1 { 0.62 } else { 0.12 }, GLASS)
+        }
+    }
+    board(mut s, p, p.board, p.front, p.under)
+    board(mut s, p, p.shelf, p.ledge, p.foot)
+    // The table: what is left of the light under the rack.
+    let deep = std.f32.max(1.0, (p.high - p.foot).to_f32())
+    for y in p.foot..p.high {
+        let t = 0.2 * (1.0 - ((y - p.foot).to_f32() + 0.5) / deep)
+        for x in 0..p.wide { if inked(x, y, t, GLASS) != BLACK { s.put(x, y, DIM_PAPER) } }
+    }
+}
+
+/// One board: its top from `top`, its front from `front` to `end`, screwed on between the tubes.
+priv fn board(mut s: Sheet, p: Plan, top: i64, front: i64, end: i64) {
+    for y in top..front {
+        let t = 0.06 + 0.22 * (y - top).to_f32() / std.f32.max(1.0, (front - top).to_f32())
+        for x in 0..p.wide { s.tone(x, y, t, GLASS) }
+    }
+    let high = std.f32.max(1.0, (end - front - 2).to_f32())
+    for y in front..end {
+        let t = 0.29 - 0.17 * (y - front - 1).to_f32() / high
+        for x in 0..p.wide {
+            if y == front { s.put(x, y, PAPER) } else if y == end - 1 { s.put(x, y, DIM_PAPER) } else { s.tone(x, y, t, GLASS) }
+        }
+    }
+    if end - front < 6 { return }
+    let size = (end - front - 2) / 2
+    let y = front + 1 + (end - front - 2 - size) / 2
+    for i in 1..p.tubes {
+        let x = i.to_i64() * p.wide / p.tubes.to_i64() - size / 2
+        for r in -1i64..=size { for c in -1i64..=size { if y + r > front && y + r < end - 1 { s.put(x + c, y + r, BLACK) } } }
+        for r in 0..size { for c in 0..size { s.put(x + c, y + r, if r == 0 || c == 0 { PAPER } else { DIM_PAPER }) } }
+    }
+}
+
+/// The hole that a tube goes through, and under it, on the lower board, its shadow and its red light.
+priv fn holes(mut s: Sheet, p: Plan, t: Tube, mid: i64, dim: bool) {
+    ring(mut s, mid, (p.board + p.front).to_f32() / 2.0, p.half + 2.0, p.flat + 1.0, p.board, p.front)
+    let low = p.ground - 0.5
+    let far = p.half * 1.75
+    let reach = far.to_i64() + 1
+    let full = std.f32.min(1.0, t.shown * 1.5)
+    for y in p.shelf..p.ledge {
+        for x in (mid - reach)..=(mid + reach) {
+            let dx = x.to_f32() + 0.5 - mid.to_f32()
+            let dy = (y.to_f32() + 0.5 - low) * 2.4
+            // The light comes from the left, so the shadow falls to the right.
+            if std.f32.hypot(dx - p.half * 0.45, dy * 1.1) < p.half * 1.1 { s.put(x, y, BLACK) }
+            let d = std.f32.hypot(dx - p.half * 0.3, dy) / far
+            if t.shown > 0.0 && d < 1.0 {
+                let red = inked(x, y, (1.0 - d) * 0.62 * full, if dim { BLOOD_DIM } else { BLOOD })
+                if red != BLACK { s.put(x, y, red) }
+            }
+        }
+    }
+}
+/// A hole, seen from a little above: black, with light on its far edge.
+priv fn ring(mut s: Sheet, mid: i64, at: f32, r: f32, e: f32, from: i64, to: i64) {
+    let reach = r.to_i64() + 1
+    for y in from..to {
+        for x in (mid - reach)..(mid + reach) {
+            let (u, v) = ((x.to_f32() + 0.5 - mid.to_f32()) / r, (y.to_f32() + 0.5 - at) / e)
+            if u * u + v * v < 1.0 { s.put(x, y, BLACK) }
+        }
+    }
+}
+
+/// Four corners around the tube that the keyboard is on.
+priv fn corners(mut s: Sheet, p: Plan, mid: i64) {
+    let half = p.half.to_i64() + std.f32.max(2.0, 4.0 * p.k).to_i64()
+    let long = std.f32.max(1.0, std.f32.round(4.0 * p.k)).to_i64()
+    let (left, right, top, low) = (mid - half, mid + half - 1, 0i64, p.foot - 1)
+    for i in 0..long {
+        for y in [top, low] { s.put(left + i, y, PAPER); s.put(right - i, y, PAPER); }
+        for x in [left, right] { s.put(x, top + i, PAPER); s.put(x, low - i, PAPER); }
+    }
+}

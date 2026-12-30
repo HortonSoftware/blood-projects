@@ -1,0 +1,145 @@
+//! One tube: its glass, and the blood in it.
+namespace rack
+
+/// How the blood in a tube stands in this picture.
+@derive(Copy)
+priv struct Pool {
+    /// Where its surface is in the middle, at rest, and where the glass ends below it.
+    top: f32
+    ground: f32
+    /// How the surface leans and bulges, in dots.
+    lean: f32
+    bulge: f32
+    /// Half the inside of the tube.
+    half: f32
+}
+priv fn pool(p: Plan, t: Tube, up: f32) -> Pool {
+    let half = std.f32.max(0.5, p.half - p.glass)
+    let ground = p.ground - up
+    let room = std.f32.max(1.0, p.ground - p.full)
+    // Evenly: half as full is half as high. Only a trace is never less than one dot.
+    let high = if t.shown <= 0.0 { 0.0 } else { std.f32.max(1.0, t.shown * room) }
+    let calm = std.f32.min(1.0, high / (p.half * 1.2))
+    Pool { top: ground - high, ground, lean: t.lean * p.half * calm, bulge: t.bulge * p.half * calm, half }
+}
+/// The height of the surface at `u`, from -1 at the left wall to 1 at the right.
+@inline(always)
+priv fn Pool.surface(b: Pool, u: f32) -> f32 {
+    // A wave with no more above the level than below it.
+    b.top + b.lean * u + b.bulge * (1.0 - 3.0 * u * u) * 0.5
+}
+
+priv fn tube(mut s: Sheet, p: Plan, t: Tube, mid: i64, i: u32, dim: bool) {
+    let up = std.f32.round(t.lift * p.lift)
+    let glass = if dim && !t.hovered { GLASS_DIM } else { GLASS }
+    let blood = if dim { BLOOD_DIM } else { BLOOD }
+    let b = pool(p, t, up)
+    let end = p.ground + p.glass - up
+    let bend = end - p.half
+    let mouth = p.mouth - up
+    let hole = (p.board + p.front).to_f32() / 2.0
+    let reach = p.half.to_i64()
+    for x in (mid - reach)..(mid + reach) {
+        let dx = x.to_f32() + 0.5 - mid.to_f32()
+        let u = dx / p.half
+        let round = std.f32.sqrt(std.f32.max(0.0, 1.0 - u * u))
+        let from = std.f32.floor(mouth).to_i64()
+        let to = std.f32.ceil(end).to_i64()
+        let top = b.surface(std.f32.clamp(dx / b.half, -1.0, 1.0))
+        for y in from..to {
+            let fy = y.to_f32() + 0.5
+            // Between the hole and the lower edge of the board there is only the board.
+            if y < p.under && fy > hole + p.flat * round { continue }
+            let low = fy - bend
+            let deep = if low > 0.0 { p.half - std.f32.hypot(dx, low) } else { p.half - std.f32.abs(dx) }
+            if deep < 0.0 { continue }
+            if deep < p.glass {
+                // The wall: lit on the left and at the bottom, less on the right. A line this thin has no tones, only inks.
+                let lit = u < 0.0 || (t.picked || t.hovered)
+                s.put(x, y, if lit { glass[3] } else { DIM_PAPER })
+                continue
+            }
+            if t.shown > 0.0 && fy >= top && fy > p.under.to_f32() {
+                let tone = wet(p, b, dx, u, fy, top, deep)
+                s.tone(x, y, if dim && tone < 0.9 { tone * 0.55 } else { tone }, blood)
+                continue
+            }
+            // Dry glass: nearly nothing, a streak of light on the left and a thin one on the right.
+            let streak = u > -0.62 && u < -0.48 && low < 0.0
+            let tone: f32 = if streak { 0.34 } else { std.f32.max(0.0, u - 0.25) * 0.26 }
+            s.tone(x, y, tone, glass)
+        }
+    }
+    marks(mut s, p, t, b, mid, glass[3])
+    bubbles(mut s, p, b, t, mid, i, if dim { DIM_PAPER } else { PAPER })
+    rim(mut s, p, mid, mouth, glass)
+}
+
+/// Three marks on the glass: a quarter, half and three quarters full.
+priv fn marks(mut s: Sheet, p: Plan, t: Tube, b: Pool, mid: i64, ink: u8) {
+    let long = (p.half * 0.35).to_i64()
+    if long < 2 { return }
+    for n in 1..4u64 {
+        let y = b.ground - (p.ground - p.full) * n.to_f32() / 4.0
+        let edge = mid + b.half.to_i64()
+        for x in (edge - if n == 2 { long + 1 } else { long })..edge {
+            let u = (x.to_f32() + 0.5 - mid.to_f32()) / b.half
+            s.put(x, std.f32.floor(y).to_i64(), if t.shown > 0.0 && y >= b.surface(u) { BLACK } else { ink })
+        }
+    }
+}
+
+/// The tone of a dot of blood.
+@inline(always)
+priv fn wet(p: Plan, b: Pool, dx: f32, u: f32, y: f32, top: f32, deep: f32) -> f32 {
+    let below = y - top
+    let v = dx / b.half
+    let round = std.f32.sqrt(std.f32.max(0.0, 1.0 - v * v))
+    let disc = std.f32.min(p.flat * 1.7, (b.ground - top) * 0.45)
+    let edge = disc * (0.5 + 0.5 * round)
+    // A trace is only red; more has a bright edge where the light comes from, a surface, and its near edge.
+    if b.ground - b.top < 4.0 { return 0.667 }
+    if below < 1.0 { return if v < 0.05 { 1.0 } else { 0.9 - 0.35 * v } }
+    if below < edge { return 0.667 }
+    if below < edge + 1.0 { return 0.334 }
+    let depth = (y - b.top) / std.f32.max(1.0, b.ground - b.top)
+    // Light from the left and the front on a round body.
+    let lit = std.f32.max(0.0, -0.5 * u + 0.8 * std.f32.sqrt(std.f32.max(0.0, 1.0 - u * u)))
+    let t = 0.1 + 0.68 * lit * (1.0 - 0.42 * depth)
+    if u > -0.62 && u < -0.4 && y < b.ground - p.half { t += 0.25 }
+    // What light gets through gathers at the far side.
+    if deep < p.glass + 1.3 && u > 0.05 && y > b.ground - p.half * 0.7 { t = 0.667 }
+    std.f32.clamp(t, 0.34, 0.95)
+}
+
+/// The mouth: a ring a little wider than the tube, open and dark, with a lip under it.
+priv fn rim(mut s: Sheet, p: Plan, mid: i64, at: f32, glass: [u8; 4]) {
+    let r = p.half + 1.0
+    let e = p.flat + 0.7
+    for x in (mid - r.to_i64())..(mid + r.to_i64()) {
+        let u = (x.to_f32() + 0.5 - mid.to_f32()) / r
+        let bow = e * std.f32.sqrt(std.f32.max(0.0, 1.0 - u * u))
+        let (back, front) = (std.f32.floor(at - bow).to_i64(), std.f32.floor(at + bow).to_i64())
+        for y in back..=front { s.put(x, y, BLACK) }
+        s.put(x, back, DIM_PAPER)
+        s.put(x, front, if u < 0.45 { glass[3] } else { DIM_PAPER })
+        if p.k > 0.7 { s.tone(x, front + 1, 0.4 - 0.35 * u, glass) }
+    }
+}
+
+/// Bubbles set off one after another at the bottom and end at the surface.
+priv fn bubbles(mut s: Sheet, p: Plan, b: Pool, t: Tube, mid: i64, i: u32, ink: u8) {
+    if t.fizz < 0.0 || t.shown <= 0.0 { return }
+    let high = b.ground - b.top
+    for n in 0..t.bubbles {
+        let (a, c) = (chance(i * 16 + n, 1), chance(i * 16 + n, 2))
+        let since = t.fizz - n.to_f32() * 0.13 - a * 0.1
+        if since < 0.0 { continue }
+        let y = b.ground - 2.0 - since * (0.75 + 0.5 * c) * (p.ground - p.full) * 1.1
+        let x = (c - 0.5) * b.half * 1.1 + std.f32.sin(since * 9.0 + a * 6.0) * 1.2 * p.k
+        if y <= b.surface(x / b.half) + 2.0 || high < 4.0 { continue }
+        let (px, py) = (mid + std.f32.floor(x).to_i64(), std.f32.floor(y).to_i64())
+        s.put(px, py, ink)
+        if a > 0.5 && y < b.ground - p.half { s.put(px + 1, py, ink); s.put(px, py + 1, ink); s.put(px + 1, py + 1, RED); }
+    }
+}

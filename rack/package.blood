@@ -1,0 +1,2 @@
+/// The rack of test tubes as a picture: a level for each tube, blood that moves and settles, and one byte for each dot.
+Package { name: "rack", src: ".", caps: [], test_caps: [] }

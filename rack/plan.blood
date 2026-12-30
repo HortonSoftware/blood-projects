@@ -1,0 +1,54 @@
+//! Where everything stands in a picture of a given size, in dots.
+namespace rack
+
+/// Each tube has the same share of the width. Heights are from the top; all are whole dots.
+priv struct Plan {
+    tubes: u64
+    wide: i64
+    high: i64
+    /// How many dots one of 70 is.
+    k: f32
+    /// Half the width of a tube, and how thick its glass is.
+    half: f32
+    glass: f32
+    /// Half the height of a circle seen from a little above.
+    flat: f32
+    /// The mouth of a tube that is not lifted, and how far one can be lifted.
+    mouth: f32
+    lift: f32
+    /// The upper board: its top begins, its front begins, its front ends.
+    board: i64
+    front: i64
+    under: i64
+    /// The lower board, the same.
+    shelf: i64
+    ledge: i64
+    foot: i64
+    /// Where a full tube's blood ends at the top, and where the blood of every tube ends at the bottom.
+    full: f32
+    ground: f32
+}
+
+/// A length in a picture 70 dots high, in this one.
+priv fn scaled(n: f32, k: f32) -> f32 { std.f32.round(n * k) }
+
+priv fn plan(tubes: u64, wide: u32, high: u32) -> Plan {
+    let k = high.to_f32() / 70.0
+    let slot = if tubes == 0 { 1.0 } else { wide.to_f32() / tubes.to_f32() }
+    let half = std.f32.max(1.0, std.f32.round(std.f32.min(slot * 0.29, 9.6 * k)))
+    let flat = std.f32.max(0.5, half * 0.24)
+    let glass = std.f32.max(1.0, std.f32.round(half / 10.0))
+    let ground = scaled(59.0, k)
+    Plan {
+        tubes, wide: wide.to_i64(), high: high.to_i64(), k, half, glass, flat, mouth: scaled(6.0, k) + 0.5, lift: std.f32.max(1.0, scaled(3.0, k))
+        board: scaled(8.0, k).to_i64(), front: scaled(13.0, k).to_i64(), under: scaled(19.0, k).to_i64()
+        shelf: scaled(54.0, k).to_i64(), ledge: scaled(61.0, k).to_i64(), foot: scaled(67.0, k).to_i64()
+        full: scaled(23.0, k), ground: ground - glass
+    }
+}
+
+/// The middle of tube `i` in a picture `wide` dots wide: tubes share the width evenly, so a page can lay its buttons over them.
+pub fn middle(tubes: u64, wide: u32, i: u64) -> u32 {
+    if tubes == 0 { return 0 }
+    std.f64.round((i.to_f64() + 0.5) * wide.to_f64() / tubes.to_f64()).to_u32()
+}

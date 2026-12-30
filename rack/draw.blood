@@ -1,0 +1,63 @@
+//! The picture of a rack, in five inks: every dot gets a tone from 0 to 1, and a screen of 4 by 4 thresholds turns tones into ink.
+//! It was drawn for paper #f2f2f2, red #dc1f3a, black #0a0a0a, dim red #7c1426 and dim paper #6a6a6a on a ground of #0a0a0a.
+namespace rack
+
+pub const NOTHING: u8 = 0
+pub const PAPER: u8 = 1
+pub const RED: u8 = 2
+pub const BLACK: u8 = 3
+pub const DIM_RED: u8 = 4
+pub const DIM_PAPER: u8 = 5
+
+/// Inks from dark to light, a tone goes through them evenly.
+priv const BLOOD: [u8; 4] = [BLACK, DIM_RED, RED, PAPER]
+priv const BLOOD_DIM: [u8; 4] = [BLACK, DIM_RED, DIM_RED, DIM_PAPER]
+priv const GLASS: [u8; 4] = [BLACK, DIM_PAPER, DIM_PAPER, PAPER]
+priv const GLASS_DIM: [u8; 4] = [BLACK, DIM_PAPER, DIM_PAPER, DIM_PAPER]
+priv const SCREEN: [u8; 16] = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5]
+
+/// No picture has more dots than this; a larger one is left empty.
+pub const MOST: u64 = 16_777_216
+
+/// When the last bubble has reached the surface, in seconds after the first one set off.
+priv const BUBBLES_END: f32 = 1.9
+
+/// The picture being made.
+struct Sheet { wide: i64, high: i64, dots: Vec<u8> }
+
+@inline(always)
+fn Sheet.put(mut s: Sheet, x: i64, y: i64, ink: u8) {
+    if x >= 0 && y >= 0 && x < s.wide && y < s.high { s.dots[(y * s.wide + x).to_u64()] = ink }
+}
+@inline(always)
+fn Sheet.tone(mut s: Sheet, x: i64, y: i64, tone: f32, inks: [u8; 4]) { s.put(x, y, inked(x, y, tone, inks)) }
+
+/// The ink of a dot with this tone.
+@inline(always)
+priv fn inked(x: i64, y: i64, tone: f32, inks: [u8; 4]) -> u8 {
+    let t = std.f32.clamp(tone, 0.0, 1.0) * 3.0
+    let k = std.f32.min(std.f32.floor(t), 2.0)
+    let over = (SCREEN[((y & 3) * 4 + (x & 3)).to_u64()].to_f32() + 0.5) / 16.0
+    let i = k.to_u64()
+    if t - k > over { inks[i + 1] } else { inks[i] }
+}
+
+/// Draws the rack: `out` becomes one byte for each dot, row by row from the top left.
+pub fn draw(scene: Scene, width: u32, height: u32, mut out: Vec<u8>) {
+    let all = width.to_u64() * height.to_u64()
+    out.clear()
+    if all == 0 || all > MOST { return }
+    let s = Sheet { wide: width.to_i64(), high: height.to_i64(), dots: std.mem.take(mut out) }
+    s.dots.resize_u8(all, NOTHING)
+    let n = scene.tubes.len()
+    let p = plan(n, width, height)
+    boards(mut s, p)
+    for i in 0..n {
+        let t = scene.tubes[i]
+        let mid = middle(n, width, i).to_i64()
+        holes(mut s, p, t, mid, scene.any && !t.picked)
+        tube(mut s, p, t, mid, i.to_u32(), scene.any && !t.picked)
+        if t.focused { corners(mut s, p, mid) }
+    }
+    out = move s.dots
+}
