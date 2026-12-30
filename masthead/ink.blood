@@ -1,0 +1,75 @@
+//! The print itself: where there is ink, and how the light lies on it. It is the page's own stamp, made huge.
+namespace masthead
+
+/// What is printed, in dots: the slab, the lines knocked out of it, and the drips that run from its lower edge.
+struct Plate { wide: u64, high: u64, left: f32, right: f32, top: f32, foot: f32, lines: Vec<Line>, drips: Vec<Drip> }
+/// Where a drip runs, how far below the slab it has come, and how thick the drop at its end is.
+@derive(Copy)
+struct Drip { x: f32, long: f32, thick: f32 }
+
+/// The tone of every dot, 0 to 1, row by row: `FLAT` is plain ink, 1 a glint. Below 0 there is no ink.
+fn tones(p: Plate) -> Vec<f32> {
+    let letters: Vec<Letter> = []
+    for l in p.lines { letters.append_move(l.set()) }
+    let cut: Vec<bool> = []
+    for y in 0..p.high { for x in 0..p.wide { cut.push(within(letters, x.to_f32() + 0.5, y.to_f32() + 0.5)) } }
+    let out = Vec.with_capacity<f32>(p.wide * p.high)
+    for y in 0..p.high {
+        for x in 0..p.wide {
+            let at = y * p.wide + x
+            let (fx, fy) = (x.to_f32() + 0.5, y.to_f32() + 0.5)
+            let run = fy > p.foot - 4.0 && drips(p, fx, fy)
+            if cut[at] || !(slab(p, fx, fy) || run) {
+                out.push(-1.0)
+                continue
+            }
+            // Under a letter the cut looks up into the light: a glint wherever that is level. To the right of one it is only lit.
+            let under = y > 0 && cut[at - p.wide]
+            let level = under && level_with(p, cut, x, y) >= 4
+            out.push(if level { 1.0 } else if under || (x > 0 && cut[at - 1]) { HOT } else if fy > p.foot { FLAT } else { light(p, fx, fy) })
+        }
+    }
+    out
+}
+
+/// How long the level piece of a letter's lower edge is that this dot lies under.
+priv fn level_with(p: Plate, cut: [bool], x: u64, y: u64) -> u64 {
+    let (from, to) = (x, x)
+    while from > 0 && cut[(y - 1) * p.wide + from - 1] && !cut[y * p.wide + from - 1] { from -= 1 }
+    while to + 1 < p.wide && cut[(y - 1) * p.wide + to + 1] && !cut[y * p.wide + to + 1] { to += 1 }
+    to - from + 1
+}
+
+/// The slab: a block with round corners and the edge of a stamp. Along every side the ink ends a little further out or in, in steps.
+priv fn slab(p: Plate, x: f32, y: f32) -> bool {
+    let (l, r) = (x - p.left - torn(y, 11), p.right - x - torn(y, 12))
+    let (t, f) = (y - p.top - torn(x, 13), p.foot - y - torn(x, 14))
+    std.f32.min(l, r) > 0.0 && std.f32.min(t, f) > 0.0 && std.f32.min(l, r) + std.f32.min(t, f) > 3.0
+}
+/// How much of the edge is missing at a place along it, 0 to 3 dots: long level runs with a notch or a bump now and then.
+fn torn(along: f32, side: u32) -> f32 {
+    let broad = noise(along * 0.055, 0.5, side)
+    let fine = noise(along * 0.21, 0.5, side + 20)
+    (if broad > 0.60 { 0.0f32 } else if broad > 0.32 { 1.0 } else { 2.0 }) + (if fine > 0.70 { 1.0f32 } else { 0.0 })
+}
+
+/// Whether a place is inside of a drip: wide where it leaves the slab, thin on its way, round at its end.
+priv fn drips(p: Plate, x: f32, y: f32) -> bool {
+    for d in p.drips {
+        let down = std.f32.max(0.0, y - p.foot + 3.0)
+        let end = p.foot + d.long - d.thick
+        let away = std.f32.abs(x - d.x)
+        let drop = std.f32.hypot(away, (y - end) * (if y < end { 0.6f32 } else { 1.0 }))
+        if drop < d.thick || (y < end && away < d.thick * 0.42 + d.thick * 2.4 * std.f32.exp(-down / 2.6)) { return true }
+    }
+    false
+}
+
+/// Plain ink, and across it one broad sweep of light with a soft edge.
+priv fn light(p: Plate, x: f32, y: f32) -> f32 {
+    let (tall, wide) = (p.foot - p.top, p.right - p.left)
+    let at = x - p.left + (y - p.top) * 0.62 - wide * SWEEP
+    let half = tall * 0.27
+    mix(FLAT, HOT, 1.0 - ramp(std.f32.abs(at), half * 0.62, half * 1.35))
+}
+priv const SWEEP: f32 = 0.34

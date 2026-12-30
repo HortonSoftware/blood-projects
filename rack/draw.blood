@@ -51,10 +51,11 @@ pub fn draw(scene: Scene, width: u32, height: u32, mut out: Vec<u8>) {
     s.dots.resize_u8(all, NOTHING)
     let n = scene.tubes.len()
     let p = plan(n, width, height)
+    if n > 0 { rail(mut s, p) }
     for i in 0..n {
         let t = scene.tubes[i]
         let mid = middle(n, width, i).to_i64()
-        holes(mut s, p, t, mid, scene.any && !t.picked)
+        glow(mut s, p, t, mid, scene.any && !t.picked)
         tube(mut s, p, t, mid, i.to_u32(), scene.any && !t.picked)
         if t.focused { corners(mut s, p, mid) }
     }

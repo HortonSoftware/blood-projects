@@ -1,16 +1,7 @@
-//! What the page looks like for a state: head, rack, bar, list. filters.blood and row.blood draw the rest.
+//! What the page looks like for a state: introduction, search, rack, list. The header above it never changes: it is in start/main.blood. filters.blood and row.blood draw the rest.
 namespace site
 
 pub fn draw(s: State, mut v: web.View<Msg>) {
-    v.header(class: "top") { v =>
-        v.nav(class: "corner", label: "Elsewhere") { v =>
-            v.link("https://blood-lang.org/") { v => v.text("blood lang") }
-            v.span(class: "between", decorative: true) { _v => }
-            v.link("https://github.com/HortonSoftware/blood-projects") { v => v.text("source") }
-        }
-        // The place of the big picture: 1200 by 340 on a desk.
-        v.div(class: "art") { v => v.h1 { v => v.text("Built with Blood") } }
-    }
     v.div(class: "intro") { v => intro(s, mut v) }
     v.div(class: "bar", role: "search") { v => bar(s, mut v) }
     v.section(class: "rack", label: "Type of project") { v => tubes(s, mut v) }
@@ -48,20 +39,17 @@ pub fn draw(s: State, mut v: web.View<Msg>) {
     }
 }
 
-/// What this is, how much of it there is, and whose it is not.
+/// What this is, how much of it is Blood, and whose it is not.
 priv fn intro(s: State, mut v: web.View<Msg>) {
     v.p { v =>
-        v.text("public projects on GitHub that use ")
-        v.span(class: "stamp") { v => v.text("Blood") }
-        v.text(", a new programming language.")
-    }
-    v.p(id: "tally") { v =>
-        if s.phase != .Ready { return }
-        v.span(class: "stamp") { v => v.text(count_of(s.own, "project")) }
-        v.text(" as of ")
-        v.span(class: "day") { v => v.text(long_date(s.data.taken)) }
-        v.text(". ")
-        v.span(class: "then") { v =>
+        v.span(class: "one") { v =>
+            v.text("GitHub projects that use ")
+            v.span(class: "stamp") { v => v.text("Blood") }
+            v.text(",")
+        }
+        v.span(class: "one") { v => v.text("a new programming language.") }
+        v.span(id: "tally", class: "one") { v =>
+            if s.phase != .Ready { return }
             v.text("${grouped(s.mostly)} of them are ")
             v.span(class: "stamp") { v => v.text("mostly Blood") }
             v.text(".")
@@ -73,32 +61,37 @@ priv fn intro(s: State, mut v: web.View<Msg>) {
     }
 }
 
-/// The picture of the rack, and over each tube a button with its number and its name. "No clear type" stands above it.
+/// The name of the section with "no clear type" beside it, the picture of the rack, and over each tube a button with its number and its name.
 priv fn tubes(s: State, mut v: web.View<Msg>) {
-    v.h2 { v => v.text("Type") }
+    v.div(class: "heading") { v =>
+        v.h2 { v => v.text("Type") }
+        if s.phase == .Ready { kind(s, s.data.kinds.len(), "loose", mut v) }
+    }
     v.div(class: "strip") { v =>
         v.div(id: "kinds", role: "group", label: "Type of project") { v =>
             v.el("canvas", id: "rack", decorative: true) { v =>
                 v.attr("width", "$RACK_WIDE")
                 v.attr("height", "$RACK_HIGH")
             }
-            if s.phase != .Ready { return }
-            for i in 0..s.found.kinds.len() {
-                let n = i.to_u8()
-                let loose = i == s.data.kinds.len()
-                let key = "kind-$i"
-                v.el("button", key: key, class: if loose { "tube loose" } else { "tube" }) { v =>
-                    v.attr("type", "button")
-                    v.attr("data-id", kind_id(s.data, i))
-                    v.aria(.Pressed(s.pick.kinds.contains(n)))
-                    v.on_click(.Kind(n))
-                    if !loose { v.on_hover(.Over(n), .Off(n)) }
-                    v.span(class: "words") { v =>
-                        v.el("b") { v => v.text(grouped(s.found.kinds[i].to_u64())) }
-                        v.span(class: "name") { v => v.text(kind_label(s.data, i)) }
-                    }
-                }
-            }
+            if s.phase == .Ready { for i in 0..s.data.kinds.len() { kind(s, i, "tube", mut v) } }
+        }
+    }
+}
+/// A type of project to press: its number and its name.
+priv fn kind(s: State, i: u64, class: str, mut v: web.View<Msg>) {
+    let (n, key) = (i.to_u8(), "kind-$i")
+    let (picked, name) = (s.pick.kinds.contains(n), quiet(kind_label(s.data, i)))
+    v.el("button", key: key, class: class) { v =>
+        v.attr("type", "button")
+        v.attr("data-id", kind_id(s.data, i))
+        v.aria(.Pressed(picked))
+        v.on_click(.Kind(n))
+        if class == "tube" { v.on_hover(.Over(n), .Off(n)) }
+        v.el("b") { v => v.text(grouped(s.found.kinds[i].to_u64())) }
+        v.span(class: "name") { v =>
+            // The plate of the stamp is the same words again, so that it is as wide as each line of them.
+            if picked { v.span(class: "plate", decorative: true) { v => v.span { v => v.text(name) } } }
+            v.span { v => v.text(name) }
         }
     }
 }
@@ -110,7 +103,7 @@ priv fn bar(s: State, mut v: web.View<Msg>) {
         v.span(class: "hidden") { v => v.text("Search names, descriptions and topics") }
         v.el("input", key: "q", id: "q") { v =>
             v.attr("type", "search")
-            v.attr("placeholder", if s.phase == .Ready { "search ${count_of(s.own, "project")}" } else { "search projects" })
+            v.attr("placeholder", "search projects")
             v.attr("autocomplete", "off")
             v.attr("spellcheck", "false")
             v.attr("enterkeyhint", "search")
@@ -148,9 +141,10 @@ priv const NOTHING: str = "No project matches all of these filters. Remove one, 
 
 priv fn list(s: State, mut v: web.View<Msg>) {
     v.div(class: "found") { v =>
-        v.p(id: "found") { v =>
+        v.p(id: "found", class: if s.phase == .Ready { "stamp" } else { "" }) { v =>
             v.text(match s.phase { .Loading => "Loading projects", .Failed => FAILED, .Ready => count_of(s.found.shown.len(), "project") })
         }
+        if s.phase == .Ready { v.p(class: "day") { v => v.text("as of ${long_date(s.data.taken)}") } }
         v.el("button", key: "clear", id: "clear", hidden: !s.pick.any()) { v =>
             v.attr("type", "button")
             v.on_click(.Clear)

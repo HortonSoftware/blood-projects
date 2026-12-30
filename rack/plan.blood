@@ -16,11 +16,10 @@ priv struct Plan {
     /// The mouth of a tube that is not lifted, and how far one can be lifted.
     mouth: f32
     lift: f32
-    /// The upper board: its top begins, its front begins, its front ends.
-    board: i64
-    front: i64
+    /// The rail: its top, and where it ends.
+    rail: i64
     under: i64
-    /// The lower board, the same.
+    /// Where the light of the blood falls below: from here, to here.
     shelf: i64
     ledge: i64
     foot: i64
@@ -41,7 +40,7 @@ priv fn plan(tubes: u64, wide: u32, high: u32) -> Plan {
     let ground = scaled(59.0, k)
     Plan {
         tubes, wide: wide.to_i64(), high: high.to_i64(), k, half, glass, flat, mouth: scaled(6.0, k) + 0.5, lift: std.f32.max(1.0, scaled(3.0, k))
-        board: scaled(8.0, k).to_i64(), front: scaled(13.0, k).to_i64(), under: scaled(19.0, k).to_i64()
+        rail: scaled(13.0, k).to_i64(), under: scaled(14.0, k).to_i64()
         shelf: scaled(54.0, k).to_i64(), ledge: scaled(61.0, k).to_i64(), foot: scaled(67.0, k).to_i64()
         full: scaled(23.0, k), ground: ground - glass
     }

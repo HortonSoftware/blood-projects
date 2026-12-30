@@ -1,9 +1,15 @@
-//! What is around a tube: the hole in the board it hangs from, and the red light it throws below. The page prints the board itself.
+//! What is around the tubes: the thin rail behind them, and the red light each throws below.
 namespace rack
 
-/// The hole that a tube goes through, and under it its red light.
-priv fn holes(mut s: Sheet, p: Plan, t: Tube, mid: i64, dim: bool) {
-    ring(mut s, mid, (p.board + p.front).to_f32() / 2.0, p.half + 2.0, p.flat + 1.0, p.board, p.front)
+/// The rail: a thin grey line from one side of the picture to the other.
+priv fn rail(mut s: Sheet, p: Plan) {
+    for x in 0..s.wide {
+        for y in p.rail..p.under { s.put(x, y, DIM_PAPER) }
+    }
+}
+
+/// Its red light under a tube, on whatever it stands over.
+priv fn glow(mut s: Sheet, p: Plan, t: Tube, mid: i64, dim: bool) {
     let low = p.ground - 0.5
     let far = p.half * 1.75
     let reach = far.to_i64() + 1
@@ -22,17 +28,6 @@ priv fn holes(mut s: Sheet, p: Plan, t: Tube, mid: i64, dim: bool) {
         }
     }
 }
-/// A hole, seen from a little above: black, with light on its far edge.
-priv fn ring(mut s: Sheet, mid: i64, at: f32, r: f32, e: f32, from: i64, to: i64) {
-    let reach = r.to_i64() + 1
-    for y in from..to {
-        for x in (mid - reach)..(mid + reach) {
-            let (u, v) = ((x.to_f32() + 0.5 - mid.to_f32()) / r, (y.to_f32() + 0.5 - at) / e)
-            if u * u + v * v < 1.0 { s.put(x, y, BLACK) }
-        }
-    }
-}
-
 /// Four corners around the tube that the keyboard is on.
 priv fn corners(mut s: Sheet, p: Plan, mid: i64) {
     let half = p.half.to_i64() + std.f32.max(2.0, 4.0 * p.k).to_i64()

@@ -37,19 +37,15 @@ priv fn tube(mut s: Sheet, p: Plan, t: Tube, mid: i64, i: u32, dim: bool) {
     let end = p.ground + p.glass - up
     let bend = end - p.half
     let mouth = p.mouth - up
-    let hole = (p.board + p.front).to_f32() / 2.0
     let reach = p.half.to_i64()
     for x in (mid - reach)..(mid + reach) {
         let dx = x.to_f32() + 0.5 - mid.to_f32()
         let u = dx / p.half
-        let round = std.f32.sqrt(std.f32.max(0.0, 1.0 - u * u))
         let from = std.f32.floor(mouth).to_i64()
         let to = std.f32.ceil(end).to_i64()
         let top = b.surface(std.f32.clamp(dx / b.half, -1.0, 1.0))
         for y in from..to {
             let fy = y.to_f32() + 0.5
-            // Between the hole and the lower edge of the board there is only the board.
-            if y < p.under && fy > hole + p.flat * round { continue }
             let low = fy - bend
             let deep = if low > 0.0 { p.half - std.f32.hypot(dx, low) } else { p.half - std.f32.abs(dx) }
             if deep < 0.0 { continue }

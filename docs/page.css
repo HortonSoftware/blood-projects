@@ -13,13 +13,14 @@
   color-scheme: dark;
   --ground: #0a0a0a; --panel: #131211; --rule: #242322; --guide: #545352; --edge: #767473;
   --ink: #fff; --title: #f2f2f2; --body: #dcdad6; --quiet: #a2a2a2; --quieter: #8c8c8c;
-  /* Red as a mark, red under black words, and red words on black: each as dark as it can be and still be read. */
-  --red: #dc1f3b; --plate: #e82a43; --hot: #ff4059;
+  /* The ink, as in the header (masthead/masthead.blood): #dc1f3b, made just light enough that black words on it reach 4.5 to 1. And red words on black. */
+  --red: #e2203c; --cut: #000; --hot: #ff4059;
   --text: Kinky, "Kinky Stand-in", ui-monospace, Menlo, Consolas, monospace;
   --head: Cond, "Cond Stand-in", var(--text);
   --word: Anton, "Anton Stand-in", Impact, sans-serif;
-  --gutter: clamp(16px, 4vw, 48px);
-  --side: max(var(--gutter), (100% - 1200px) / 2);
+  /* Whole pixels, or the dots of the pictures come out uneven. */
+  --gutter: round(down, clamp(16px, 4vw, 48px), 1px);
+  --side: max(var(--gutter), round(down, (100% - 1200px) / 2, 1px));
   --bar: 88px;
   font: 400 15px/1.65 var(--text);
   font-variant-ligatures: none;
@@ -40,53 +41,57 @@ button, input, select { margin: 0; padding: 0; border: 0; border-radius: 0; back
 button, select, summary, label, a { cursor: pointer; -webkit-tap-highlight-color: transparent }
 [hidden] { display: none !important }
 ::placeholder { color: var(--quieter); opacity: 1; text-overflow: ellipsis }
-::selection { background: var(--plate); color: var(--ground) }
+::selection { background: var(--red); color: var(--cut) }
 :focus-visible { outline: 2px solid var(--ink); outline-offset: 3px }
 #results:focus { outline: none }
 input[type=search]::-webkit-search-cancel-button { display: none }
 .hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap }
 .inks { position: absolute; width: 0; height: 0 }
-.skip { position: absolute; z-index: 9; left: var(--gutter); top: -4rem; padding: .3em 1ch; background: var(--plate); color: var(--ground); font-weight: 700 }
+.skip { position: absolute; z-index: 9; left: var(--gutter); top: -4rem; padding: .3em 1ch; background: var(--red); color: var(--cut); font-weight: 700 }
 .skip:focus { top: .6rem }
 .noscript { padding: 1rem var(--gutter); color: var(--ink) }
 
 /* The rows of the page. The search has its place from the introduction to the end, so that it can stay in sight all the way down. */
-.page { position: relative; display: grid; grid-template: auto auto auto auto auto / minmax(0, 1fr) minmax(0, 1fr); column-gap: clamp(48px, 8vw, 120px); padding-inline: var(--side); overflow: clip }
-.top, .rack, main, footer { grid-column: 1 / -1; min-width: 0 }
-.top { grid-row: 1 } .intro { grid-area: 2 / 1 } .bar { grid-area: 2 / 2 / -1 / 3 } .rack { grid-row: 3 } main { grid-row: 4 } footer { grid-row: 5 }
+.page { position: relative; display: grid; grid-template: auto auto auto auto / minmax(0, 1fr) minmax(0, 1fr); column-gap: clamp(48px, 8vw, 120px); padding-inline: var(--side); overflow: clip }
+.rack, main, footer { grid-column: 1 / -1; min-width: 0 }
+.intro { grid-area: 1 / 1 } .bar { grid-area: 1 / 2 / -1 / 3 } .rack { grid-row: 2 } main { grid-row: 3 } footer { grid-row: 4 }
 
 /* ---- stamps: black on a plate of red ink with worn edges ---- */
-.stamp, .tube[aria-pressed=true] .name, .check:has(:checked) .ink, .uses button[aria-pressed=true] { position: relative; z-index: 0; color: var(--ground); font-weight: 700 }
-:is(.stamp, .tube[aria-pressed=true] .name, .check:has(:checked) .ink, .uses button[aria-pressed=true])::before { content: ""; position: absolute; z-index: -1; inset: var(--worn, 0 -.45ch); background: var(--plate); filter: url(#ink-1) }
+.stamp, .check:has(:checked) .ink, .uses button[aria-pressed=true] { position: relative; z-index: 0; color: var(--cut); font-weight: 700 }
+:is(.stamp, .check:has(:checked) .ink, .uses button[aria-pressed=true])::before { content: ""; position: absolute; z-index: -1; inset: var(--worn, 0 -.45ch); background: var(--red); filter: url(#ink-1) }
 .stamp { padding-inline: .5ch; text-transform: uppercase; letter-spacing: .04em; white-space: nowrap }
 .stamp { --worn: -2px -1px -1px 1px }
 span.stamp { margin-right: 1px }
 
 /* ---- what can be pressed turns to black on red under a pointer and from the keyboard ---- */
-:is(.corner a, footer a, h3 a, .facts a, .uses button, details a, summary, #clear, #more, #open-filters):focus-visible, .tube:focus-visible .name { background: var(--plate); color: var(--ground); box-shadow: .35ch 0 var(--plate), -.35ch 0 var(--plate) }
+:is(.corner a, footer a, h3 a, .facts a, .uses button, details a, summary, #clear, #more, #open-filters):focus-visible, .tube:focus-visible .name { background: var(--red); color: var(--cut); box-shadow: .35ch 0 var(--red), -.35ch 0 var(--red) }
 @media (hover: hover) {
-  :is(.corner a, footer a, h3 a, .facts a, .uses button, details a, summary, #clear, #more, #open-filters):hover, .tube:hover .name, .check:not(:has(:disabled)):hover .ink, .choices label:not(:has(:checked)):hover span { background: var(--plate); color: var(--ground); box-shadow: .35ch 0 var(--plate), -.35ch 0 var(--plate) }
+  :is(.corner a, footer a, h3 a, .facts a, .uses button, details a, summary, #clear, #more, #open-filters):hover, .tube:hover .name, .check:not(:has(:disabled)):hover .ink, .choices label:not(:has(:checked)):hover span { background: var(--red); color: var(--cut); box-shadow: .35ch 0 var(--red), -.35ch 0 var(--red) }
   :is(h3, .facts, details) a:hover { -webkit-box-decoration-break: clone; box-decoration-break: clone }
 }
 
 /* ---- head ---- */
 .corner { position: absolute; z-index: 7; top: 20px; right: 24px; display: flex; align-items: center; gap: 14px; color: #8f8f8f }
 .between { width: 1px; height: 12px; background: #3a3a3a }
-.top { padding-top: 64px }
-/* The place of the big picture. What is in it now only stands in. */
-.art { container-type: inline-size; display: grid; align-items: center; aspect-ratio: 1200 / 340; overflow: hidden; background: var(--red) }
-h1 { font: 400 14.8cqi/1 var(--word); text-align: center; text-transform: uppercase; color: var(--ground); white-space: nowrap }
-.intro { position: relative; z-index: 6; margin-top: 36px; padding-bottom: 8px; background: var(--ground); box-shadow: -12px 0 var(--ground); color: var(--ink) }
+.top { position: relative; padding: 56px var(--side) 0; overflow: clip }
+/* The name as a print: one of four pictures with a dot for each two pixels, shown at just that size. Where it is a little wider than the text, it hangs over on both sides. */
+.art { --wide: 1200px; margin-inline: min(0px, round(down, (100% - var(--wide)) / 2, 1px)) -100px }
+.art img { display: block; width: var(--wide); height: auto; image-rendering: pixelated }
+@media (max-width: 1223px) { .art { --wide: 920px } }
+@media (max-width: 943px) { .art { --wide: 700px } }
+@media (max-width: 723px) { .art { --wide: 534px } }
+@media (max-width: 559px) { .art { --wide: 356px } }
+@media (max-width: 355px) { .art { --wide: 100%; margin-inline: 0 } }
+.intro { position: relative; z-index: 6; margin-top: 20px; padding-bottom: 8px; background: var(--ground); box-shadow: -12px 0 var(--ground); color: var(--ink) }
 .intro p { text-wrap: pretty }
-.intro p + p { margin-top: 1.1em }
-#tally { min-height: 2lh }
-.day { white-space: nowrap }
-.then { display: block }
+.one { display: block }
+#tally { min-height: 1lh }
+.whose { margin-top: .7em }
 .whose { color: var(--quieter) }
 .whose span { color: var(--hot) }
 
 /* ---- the search, which stays while the page scrolls ---- */
-.bar { position: sticky; top: 0; z-index: 5; align-self: start; display: flex; align-items: center; height: var(--bar); margin-top: 24px }
+.bar { position: sticky; top: 0; z-index: 5; align-self: start; display: flex; align-items: center; height: var(--bar); margin-top: 14px }
 /* As wide as the window, so that the list goes under it. The introduction lies over its left half until it is gone. */
 .bar::before { content: ""; position: absolute; z-index: -1; inset: 0 -100vw; background: linear-gradient(var(--ground) calc(100% - 10px), transparent) }
 .mark { position: absolute; right: calc(100% + clamp(48px, 8vw, 120px)); width: 100% }
@@ -111,30 +116,31 @@ option { background: var(--panel); color: var(--ink) }
 /* ---- names of sections ---- */
 .rack h2, legend, .line > span, #sheet-title, #found { font: 500 19px/1.3 var(--head); letter-spacing: .04em; text-transform: uppercase; color: var(--title) }
 
-/* ---- the types: tubes that hang from a red board. A picture of 600 by 70 dots, each as large as --dot, and a button over every tube ---- */
-.rack { --dot: 2px; --slot: calc(50 * var(--dot)); position: relative; margin-top: 44px }
-.strip { margin: 14px calc(-1 * var(--gutter)) 0; padding-inline: var(--gutter); overflow-x: auto; overflow-y: hidden; scrollbar-width: none; scroll-padding-inline: 60px }
-#kinds { position: relative; display: grid; grid-template-columns: repeat(12, var(--slot)) auto; width: max-content; min-height: calc(66 * var(--dot) + 68px) }
-#kinds::before { content: ""; position: absolute; left: 0; top: calc(8 * var(--dot)); width: calc(12 * var(--slot)); height: calc(11 * var(--dot)); background: var(--red); filter: url(#ink-1) }
+/* ---- the types: tubes on a thin rail. A picture of 600 by 70 dots, each as large as --dot, and a button over every tube ---- */
+.rack { --dot: 2px; --slot: calc(50 * var(--dot)); position: relative; margin-top: 28px }
+.heading { display: flex; align-items: baseline; gap: 26px; min-height: 28px }
+.strip { margin: 8px calc(-1 * var(--gutter)) 0; padding-inline: var(--gutter); overflow-x: auto; overflow-y: hidden; scrollbar-width: none; scroll-padding-inline: 60px }
+#kinds { position: relative; display: grid; grid-template-columns: repeat(12, var(--slot)); width: max-content; min-height: calc(65 * var(--dot) + 60px) }
 #rack { position: absolute; left: 0; top: 0; width: calc(600 * var(--dot)); height: calc(70 * var(--dot)); image-rendering: pixelated; pointer-events: none }
-.tube { position: relative; display: flex; align-items: flex-start; justify-content: center; padding: calc(66 * var(--dot)) 3px 0; text-align: center }
-.tube .words { position: relative; display: block; max-width: 100% }
+.tube { position: relative; display: grid; align-content: start; padding: calc(65 * var(--dot)) 1px 0; text-align: center }
 .tube b { display: block; font: 700 16px/1.5 var(--text); color: var(--ink) }
-.tube .name { display: block; width: fit-content; margin-inline: auto; font: 500 12.5px/1.3 var(--head); color: var(--quiet); text-transform: uppercase; overflow-wrap: anywhere }
+.name { position: relative; z-index: 0; display: block; font: 500 13px/1.35 var(--head); color: #bdbbb8; text-wrap: balance }
+.plate { position: absolute; z-index: -1; inset: 0; color: transparent; filter: url(#ink-1) }
+.plate span { padding: 0 .5ch; margin: 0 -.5ch; background: var(--red); -webkit-box-decoration-break: clone; box-decoration-break: clone }
+[aria-pressed=true] .name { color: var(--cut); font-weight: 700 }
+/* Once some are picked, the words of the others are as dim as their tubes. */
+#kinds:has([aria-pressed=true]) .tube:not([aria-pressed=true], :hover, :focus-visible) :is(b, .name) { color: var(--quieter) }
+/* Belongs to no tube, so it stands beside the name of the section, and looks like the other choices. */
+.loose { display: flex; align-items: baseline; gap: 1ch; padding-bottom: 3px; border-bottom: 1px solid var(--guide) }
+.loose b { font-weight: 400; color: var(--ink) }
 .tube:focus-visible { outline-offset: -2px }
-.tube[aria-pressed=true] .name { background: none; box-shadow: none; color: var(--ground) }
-.tube[aria-pressed=true] .name { --worn: -2px -.3ch -3px }
+.tube[aria-pressed=true] .name { background: none; box-shadow: none; color: var(--cut) }
 /* Where the rack scrolls, it starts at what is picked. */
 @media (max-width: 80rem) { .tube[aria-pressed=true] { scroll-initial-target: nearest } }
-.tube.loose { width: 100px }
-@media (min-width: 80.01rem) {
-  .strip { margin-inline: 0; padding-inline: 0; overflow: visible }
-  .tube.loose { position: absolute; right: 0; top: -40px; width: auto; padding: 0 }
-  .tube.loose .words { display: flex; align-items: baseline; gap: 1ch }
-}
+@media (min-width: 80.01rem) { .strip { margin-inline: 0; padding-inline: 0; overflow: visible } }
 
 /* ---- filters ---- */
-.columns { display: grid; grid-template-columns: 260px minmax(0, 1fr); gap: 0 57px; align-items: start; margin-top: 44px }
+.columns { display: grid; grid-template-columns: 260px minmax(0, 1fr); gap: 0 57px; align-items: start; margin-top: 26px }
 #filters-home { position: sticky; top: var(--bar); max-height: calc(100dvh - var(--bar)); overflow: hidden auto; scroll-padding-block: 48px; scrollbar-width: none; margin-left: -6px; padding: 10px 6px 40px }
 #filters { display: grid; grid-template-columns: minmax(0, 1fr); gap: 34px }
 legend { margin-bottom: 10px }
@@ -150,7 +156,7 @@ legend { margin-bottom: 10px }
 .scroll { scroll-padding-block: 48px; max-height: 244px; margin-top: 8px; padding: 2px 6px 2px 0; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--guide) transparent }
 .check { display: flex; align-items: baseline; gap: 1.2ch; padding: 3px 0; color: var(--quiet) }
 .check input { scroll-margin-block: 48px; appearance: none; flex: none; align-self: center; width: 11px; height: 11px; border: 1px solid var(--edge) }
-.check input:checked { border-color: var(--plate); background: var(--plate) }
+.check input:checked { border-color: var(--red); background: var(--red) }
 .check .ink { min-width: 0; margin-left: .3ch; overflow-wrap: anywhere }
 .check .n { margin-left: auto; padding-left: 1ch; color: var(--quieter); white-space: nowrap; font-family: var(--head) }
 .check:has(:checked) .n { color: var(--ink) }
@@ -168,11 +174,16 @@ legend { margin-bottom: 10px }
 /* For a moment after a change the list is as high as the window and nothing is below it: a page that was scrolled further down now is at its top. */
 #results.turned { height: calc(100dvh - var(--bar)); overflow: clip }
 .page:has(#results.turned) footer { display: none }
-.found { display: flex; align-items: baseline; gap: 3ch; margin-bottom: 4px }
+.found { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 2ch; margin-bottom: 2px }
+.day { color: var(--quieter) }
+#found { line-height: 34px }
+/* Until the list is there its place is kept, so that nothing below it jumps. */
+#list:empty { min-height: 100dvh }
+#found.stamp { --worn: 0; color: var(--cut); padding: 0 .55ch; font: 700 21px/34px var(--text) }
 #clear, #more, footer a { color: var(--hot) }
 #clear, #more { text-transform: lowercase }
 .none { padding: 32px 0; max-width: 52ch }
-.project { display: grid; grid-template-columns: 44px minmax(0, 1fr) 236px; gap: 0 20px; padding: 27px 0 }
+.project { display: grid; grid-template-columns: 44px minmax(0, 1fr) 236px; gap: 0 20px; padding: 18px 0 }
 /* A picture in the page's own two tones: what is light in it is red ink, what is dark stays paper. */
 .face { position: relative; isolation: isolate; width: 44px; height: 44px; margin-top: 3px; background: var(--red) }
 .face img { display: block; width: 100%; height: 100%; filter: grayscale(1) brightness(1.35) contrast(1.3); mix-blend-mode: multiply }
@@ -188,7 +199,7 @@ h3 a:is(:hover, :focus-visible) .owner { color: inherit }
 .facts > *::before { content: "·"; position: absolute; left: -2ch; color: var(--edge) }
 .facts a, .uses button { color: var(--hot) }
 .uses { gap: 0 1.8ch; margin-top: 4px }
-.uses button[aria-pressed=true], .uses button[aria-pressed=true]:hover { background: none; box-shadow: none; color: var(--ground) }
+.uses button[aria-pressed=true], .uses button[aria-pressed=true]:hover { background: none; box-shadow: none; color: var(--cut) }
 details { margin-top: 6px; color: var(--quieter); font-size: 14px }
 summary { width: fit-content; list-style: none }
 summary::-webkit-details-marker { display: none }
@@ -231,8 +242,8 @@ dialog::backdrop { background: rgb(0 0 0 / .76) }
 
 @media (max-width: 75rem) { #q { padding-inline: 18px; font-size: 17px } .columns { column-gap: 40px } .project { grid-template-columns: 44px minmax(0, 1fr) 210px } }
 @media (max-width: 60rem) {
-  .page { grid-template: auto auto calc(var(--bar) + 18px) auto auto auto / minmax(0, 1fr) }
-  .intro { background: none; box-shadow: none } .bar { grid-area: 3 / 1 / -1 / 2; margin-top: 18px } .rack { grid-row: 4; margin-top: 30px } main { grid-row: 5 } footer { grid-row: 6 }
+  .page { grid-template: auto calc(var(--bar) + 10px) auto auto auto / minmax(0, 1fr) }
+  .intro { background: none; box-shadow: none } .bar { grid-area: 2 / 1 / -1 / 2; margin-top: 10px } .rack { grid-row: 3; margin-top: 16px } main { grid-row: 4 } footer { grid-row: 5 }
   .bar { height: var(--bar) }
   .mark { display: none }
   .columns { display: block; margin-top: 34px }
@@ -242,17 +253,15 @@ dialog::backdrop { background: rgb(0 0 0 / .76) }
 }
 @media (max-width: 44rem) {
   :root { --bar: 116px }
-  .top { padding-top: 58px }
-  .art { aspect-ratio: 358 / 340 }
-  h1 { font-size: 30cqi; line-height: 1.04; white-space: normal }
-  .intro { margin-top: 26px }
+  .top { padding-top: 52px }
+  .intro { margin-top: 14px }
   .bar { flex-wrap: wrap; align-content: center }
   .search { flex: 1 0 100%; height: 56px }
   #q { font-size: 16px; padding-inline: 16px }
   .sort { height: 40px; margin-left: auto; padding: 0; background: none }
   .sort::before { content: none }
   #open-filters { order: 0; margin-left: 0; padding-block: 8px }
-  .project { grid-template-columns: 36px minmax(0, 1fr); gap: 0 14px; padding: 26px 0 }
+  .project { grid-template-columns: 36px minmax(0, 1fr); gap: 0 14px; padding: 18px 0 }
   .face { width: 36px; height: 36px }
   .numbers { grid-column: 2; margin-top: 12px }
   .numbers strong { font-size: 16px }
@@ -265,5 +274,6 @@ dialog::backdrop { background: rgb(0 0 0 / .76) }
   .tube[aria-pressed=true], .choices label:has(:checked), .uses button[aria-pressed=true], .check:has(:checked) .ink { outline: 2px solid Highlight; color: CanvasText }
   .check input, .stamp, .search, select { border: 1px solid ButtonText } .check input:checked { background: Highlight; forced-color-adjust: none }
   #find-package { border: 1px solid ButtonText } input[type=search]:focus { outline: 2px solid Highlight; outline-offset: -2px }
-  .hatch, .face, #kinds::before { forced-color-adjust: none }
+  .plate { display: none }
+  .hatch, .face { forced-color-adjust: none }
 }
