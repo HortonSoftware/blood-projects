@@ -111,7 +111,12 @@ test "only addresses of the web become links, and text stays text" {
     let page = html(opened(""))
     assert page.contains("href=\"https://chess.example\"") && !page.contains("javascript:")
     assert page.contains("Serves \"pages\"") || page.contains("Serves &quot;pages&quot;")
-    assert html(opened("?q=zzz")).contains("No project matches all of these filters.")
+}
+
+test "an empty list says what emptied it: the search, or the filters too" {
+    let page = html(opened("?q=zzz"))
+    assert page.contains("No project matches this search.") && page.contains("Clear search")
+    for more in ["stars=10", "kind=web"] { assert html(opened("?q=zzz&$more")).contains("No project matches all of these filters.") }
 }
 
 test "a list that did not come, or only half, says so" {

@@ -7,42 +7,44 @@ pub struct Picture { pub wide: u64, pub high: u64, pub pixels: Vec<u8> }
 /// How many pixels of the page a dot is wide and high.
 pub const DOT: u64 = 2
 
-/// The ink, lit ink and a glint. The first is the red of the page's stamps.
-priv const INKS: [[u8; 3]; 3] = [[226, 32, 60], [255, 64, 89], [255, 255, 255]]
-const FLAT: f32 = 0.0
-const HOT: f32 = 0.5
+/// Black, deep ink, the ink, lit ink and a glint. The third is the red of the page's stamps, the second that of its tubes.
+priv const INKS: [[u8; 3]; 5] = [[10, 10, 10], [124, 20, 38], [226, 32, 60], [255, 64, 89], [255, 255, 255]]
+const DEEP: f32 = 0.25
+const FLAT: f32 = 0.5
+const HOT: f32 = 0.75
 /// The screen: the order in which the dots of a tile of 4 by 4 take the lighter ink.
 priv const SCREEN: [u8; 16] = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5]
 
-/// The name in one line for a page of 1200, 920 or 700, and last in two lines for a phone.
-pub fn all() -> Vec<(str, Picture)> { [(p.0.clone(), print(p.1)) for p in plates()] }
+/// How wide the pictures are, in pixels. The first seven have the name in one line, the others in two, for phones.
+pub const WIDTHS: [u64; 11] = [1200, 1080, 960, 840, 720, 620, 500, 400, 356, 328, 288]
 
-fn plates() -> Vec<(str, Plate)> {
-    [
-        ("masthead", Plate {
-            wide: 600, high: 124, left: 0.0, right: 600.0, top: 0.0, foot: 103.0
-            lines: [Line { words: "BUILT WITH BLOOD", left: 17.0, right: 583.0, top: 15.0, apart: 6.0, space: 25.0 }]
-            drips: [Drip { x: 98.0, long: 20.0, thick: 4.0 }, Drip { x: 485.0, long: 12.0, thick: 3.0 }]
-        })
-        ("masthead-920", Plate {
-            wide: 460, high: 96, left: 0.0, right: 460.0, top: 0.0, foot: 80.0
-            lines: [Line { words: "BUILT WITH BLOOD", left: 14.0, right: 446.0, top: 13.0, apart: 5.0, space: 20.0 }]
-            drips: [Drip { x: 71.0, long: 15.0, thick: 3.6 }, Drip { x: 371.0, long: 10.0, thick: 3.0 }]
-        })
-        ("masthead-700", Plate {
-            wide: 350, high: 76, left: 0.0, right: 350.0, top: 0.0, foot: 63.0
-            lines: [Line { words: "BUILT WITH BLOOD", left: 12.0, right: 338.0, top: 11.5, apart: 4.0, space: 15.0 }]
-            drips: [Drip { x: 54.0, long: 12.0, thick: 3.2 }, Drip { x: 283.0, long: 8.0, thick: 2.6 }]
-        })
-        ("masthead-phone", Plate {
-            wide: 178, high: 119, left: 0.0, right: 178.0, top: 0.0, foot: 108.0
-            lines: [
-                Line { words: "BUILT WITH", left: 12.0, right: 166.0, top: 10.0, apart: 3.5, space: 11.0 }
-                Line { words: "BLOOD", left: 12.0, right: 166.0, top: 44.0, apart: 4.0, space: 0.0 }
-            ]
-            drips: [Drip { x: 45.0, long: 10.0, thick: 3.0 }]
-        })
-    ]
+/// What the picture of a width is called.
+pub fn name(wide: u64) -> str { "masthead-$wide" }
+
+/// All pictures, widest first.
+pub fn all() -> Vec<(str, Picture)> { [(name(w), print(plate(w))) for w in WIDTHS] }
+
+/// The slab for a width: everything on it grows with it, only the ink between small letters stays a little thicker.
+fn plate(pixels: u64) -> Plate {
+    let wide = pixels / DOT
+    let w = wide.to_f32()
+    let long = pixels > 450
+    let k = w / (if long { 600.0f32 } else { 178.0 })
+    let edge = (if long { 13.0f32 } else { 10.0 }) * k + (if long { 4.0f32 } else { 2.0 })
+    let (left, right, top) = (edge, w - edge, edge - 2.0)
+    let lines: Vec<Line> = []
+    if long { lines.push(Line { words: "BUILT WITH BLOOD", left, right, top, apart: 4.0 * k + 2.0, space: 22.0 * k + 3.0 }) } else {
+        lines.push(Line { words: "BUILT WITH", left, right, top, apart: 3.5, space: 11.0 * k })
+        lines.push(Line { words: "BLOOD", left, right, top: lines[0].foot() + 4.0, apart: 4.0, space: 0.0 })
+    }
+    let foot = std.f32.round(lines[lines.len() - 1].foot() + edge)
+    // Each a share of the width from the left, then how long and how thick.
+    let runs: [(f32, f32, f32)] = if long { [(0.062, 13.0, 3.2), (0.158, 22.0, 4.4), (0.176, 9.0, 2.6), (0.806, 16.0, 3.8), (0.932, 7.0, 2.6)] } else { [(0.12, 6.0, 2.2), (0.262, 11.0, 3.0), (0.80, 7.0, 2.4)] }
+    let small = std.f32.max(0.72, std.f32.min(k, 1.1))
+    let drips = [Drip { x: std.f32.round(w * r.0), long: std.f32.round(r.1 * small), thick: std.f32.max(2.0, r.2 * small) } for r in runs]
+    let low = foot
+    for d in drips { low = std.f32.max(low, foot + d.long) }
+    Plate { wide, high: low.to_u64() + 1, left: 0.0, right: w, top: 0.0, foot, lines, drips }
 }
 
 /// Turns tones into inks.
@@ -58,8 +60,9 @@ priv fn print(p: Plate) -> Picture {
     Picture { wide: p.wide, high: p.high, pixels }
 }
 priv fn inked(x: u64, y: u64, tone: f32) -> [u8; 4] {
-    let k: u64 = if tone < HOT { 0 } else { 1 }
+    let at = std.f32.clamp(tone, 0.0, 1.0) * 4.0
+    let k = std.f32.min(at, 3.0).to_u64()
     let over = (SCREEN[(y & 3) * 4 + (x & 3)].to_f32() + 0.5) / 16.0
-    let c = INKS[if tone * 2.0 - k.to_f32() > over { k + 1 } else { k }]
+    let c = INKS[if at - k.to_f32() > over { k + 1 } else { k }]
     [c[0], c[1], c[2], 255]
 }

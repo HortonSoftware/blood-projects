@@ -18,9 +18,9 @@
   --text: Kinky, "Kinky Stand-in", ui-monospace, Menlo, Consolas, monospace;
   --head: Cond, "Cond Stand-in", var(--text);
   --word: Anton, "Anton Stand-in", Impact, sans-serif;
-  /* Whole pixels, or the dots of the pictures come out uneven. */
-  --gutter: round(down, clamp(16px, 4vw, 48px), 1px);
-  --side: max(var(--gutter), round(down, (100% - 1200px) / 2, 1px));
+  /* The page is as wide as the picture of its name, of which there are eleven: masthead.WIDTHS. From which width of the window each is used is said below and in start/main.blood. */
+  --wide: 1200px; --gutter: 24px;
+  --side: max(12px, (100% - var(--wide)) / 2);
   --bar: 88px;
   font: 400 15px/1.65 var(--text);
   font-variant-ligatures: none;
@@ -32,6 +32,18 @@
   overflow-anchor: none;
   scroll-padding-top: calc(var(--bar) + 12px);
 }
+/* Whole pixels, or the dots of the pictures come out uneven. */
+@supports (width: round(down, 1px, 1px)) { :root { --side: max(12px, round(down, (100% - var(--wide)) / 2, 1px)) } }
+@media (max-width: 1255px) { :root { --wide: 1080px } }
+@media (max-width: 1127px) { :root { --wide: 960px } }
+@media (max-width: 1007px) { :root { --wide: 840px } }
+@media (max-width: 879px) { :root { --wide: 720px } }
+@media (max-width: 759px) { :root { --wide: 620px } }
+@media (max-width: 651px) { :root { --wide: 500px; --gutter: 16px } }
+@media (max-width: 531px) { :root { --wide: 400px } }
+@media (max-width: 431px) { :root { --wide: 356px } }
+@media (max-width: 383px) { :root { --wide: 328px } }
+@media (max-width: 355px) { :root { --wide: 288px } }
 * { box-sizing: border-box }
 body { margin: 0 }
 h1, h2, h3, p, ul, fieldset, legend { margin: 0; padding: 0; border: 0; font: inherit; min-width: 0 }
@@ -64,9 +76,9 @@ input[type=search]::-webkit-search-cancel-button { display: none }
 span.stamp { margin-right: 1px }
 
 /* ---- what can be pressed turns to black on red under a pointer and from the keyboard ---- */
-:is(.corner a, footer a, h3 a, .facts a, .uses button, details a, summary, #clear, #more, #open-filters):focus-visible, .tube:focus-visible .name { background: var(--red); color: var(--cut); box-shadow: .35ch 0 var(--red), -.35ch 0 var(--red) }
+:is(.corner a, footer a, h3 a, .facts a, .uses button, details a, summary, #clear, #more, #open-filters, .loose):focus-visible, .tube:focus-visible .name { background: var(--red); color: var(--cut); box-shadow: .35ch 0 var(--red), -.35ch 0 var(--red) }
 @media (hover: hover) {
-  :is(.corner a, footer a, h3 a, .facts a, .uses button, details a, summary, #clear, #more, #open-filters):hover, .tube:hover .name, .check:not(:has(:disabled)):hover .ink, .choices label:not(:has(:checked)):hover span { background: var(--red); color: var(--cut); box-shadow: .35ch 0 var(--red), -.35ch 0 var(--red) }
+  :is(.corner a, footer a, h3 a, .facts a, .uses button, details a, summary, #clear, #more, #open-filters, .loose):hover, .tube:hover .name, .check:not(:has(:disabled)):hover .ink, .choices label:not(:has(:checked)):hover span { background: var(--red); color: var(--cut); box-shadow: .35ch 0 var(--red), -.35ch 0 var(--red) }
   :is(h3, .facts, details) a:hover { -webkit-box-decoration-break: clone; box-decoration-break: clone }
 }
 
@@ -74,14 +86,8 @@ span.stamp { margin-right: 1px }
 .corner { position: absolute; z-index: 7; top: 20px; right: 24px; display: flex; align-items: center; gap: 14px; color: #8f8f8f }
 .between { width: 1px; height: 12px; background: #3a3a3a }
 .top { position: relative; padding: 56px var(--side) 0; overflow: clip }
-/* The name as a print: one of four pictures with a dot for each two pixels, shown at just that size. Where it is a little wider than the text, it hangs over on both sides. */
-.art { --wide: 1200px; margin-inline: min(0px, round(down, (100% - var(--wide)) / 2, 1px)) -100px }
-.art img { display: block; width: var(--wide); height: auto; image-rendering: pixelated }
-@media (max-width: 1223px) { .art { --wide: 920px } }
-@media (max-width: 943px) { .art { --wide: 700px } }
-@media (max-width: 723px) { .art { --wide: 534px } }
-@media (max-width: 559px) { .art { --wide: 356px } }
-@media (max-width: 355px) { .art { --wide: 100%; margin-inline: 0 } }
+/* The name as a print: a picture with a dot for each two pixels, shown at just that size. */
+.art img { display: block; width: 100%; max-width: var(--wide); height: auto; image-rendering: pixelated }
 .intro { position: relative; z-index: 6; margin-top: 20px; padding-bottom: 8px; background: var(--ground); box-shadow: -12px 0 var(--ground); color: var(--ink) }
 .intro p { text-wrap: pretty }
 .one { display: block }
@@ -125,7 +131,7 @@ option { background: var(--panel); color: var(--ink) }
 .tube { position: relative; display: grid; align-content: start; padding: calc(65 * var(--dot)) 1px 0; text-align: center }
 .tube b { display: block; font: 700 16px/1.5 var(--text); color: var(--ink) }
 .name { position: relative; z-index: 0; display: block; font: 500 13px/1.35 var(--head); color: #bdbbb8; text-wrap: balance }
-.plate { position: absolute; z-index: -1; inset: 0; color: transparent; filter: url(#ink-1) }
+.plate { position: absolute; z-index: -1; inset: 0; color: transparent; filter: url(#ink-small) }
 .plate span { padding: 0 .5ch; margin: 0 -.5ch; background: var(--red); -webkit-box-decoration-break: clone; box-decoration-break: clone }
 [aria-pressed=true] .name { color: var(--cut); font-weight: 700 }
 /* Once some are picked, the words of the others are as dim as their tubes. */
@@ -133,6 +139,8 @@ option { background: var(--panel); color: var(--ink) }
 /* Belongs to no tube, so it stands beside the name of the section, and looks like the other choices. */
 .loose { display: flex; align-items: baseline; gap: 1ch; padding-bottom: 3px; border-bottom: 1px solid var(--guide) }
 .loose b { font-weight: 400; color: var(--ink) }
+.loose:focus-visible :is(b, .name) { color: var(--cut) }
+@media (hover: hover) { .loose:hover :is(b, .name) { color: var(--cut) } }
 .tube:focus-visible { outline-offset: -2px }
 .tube[aria-pressed=true] .name { background: none; box-shadow: none; color: var(--cut) }
 /* Where the rack scrolls, it starts at what is picked. */
@@ -249,12 +257,21 @@ dialog::backdrop { background: rgb(0 0 0 / .76) }
   .columns { display: block; margin-top: 34px }
   #filters-home { display: none }
   #open-filters:not(.held) { display: block }
-  .corner { right: var(--gutter) }
+  .corner { right: var(--side) }
 }
+@media (max-width: 22.5rem) { .sheet-head { gap: 12px } #sheet-title { font-size: 19px } #done { padding: 0 .8ch; letter-spacing: 0 } }
 @media (max-width: 44rem) {
   :root { --bar: 116px }
-  .top { padding-top: 52px }
-  .intro { margin-top: 14px }
+  /* Close together, so that the number of projects is on the first screen of a phone, where it is seen to change. */
+  .top { padding-top: 46px }
+  .corner { top: 13px }
+  .page { grid-template-rows: auto var(--bar) auto auto auto }
+  .intro { margin-top: 8px; padding-bottom: 0 }
+  .whose { margin-top: .4em }
+  .bar { margin-top: 0 }
+  .rack { margin-top: 6px }
+  .columns { margin-top: 14px }
+  #results { padding-top: 0 }
   .bar { flex-wrap: wrap; align-content: center }
   .search { flex: 1 0 100%; height: 56px }
   #q { font-size: 16px; padding-inline: 16px }
@@ -268,12 +285,14 @@ dialog::backdrop { background: rgb(0 0 0 / .76) }
   .when { text-align: left }
   #more { margin-left: 50px }
 }
-@media (max-height: 30rem) { :root { scroll-padding-top: 1rem; --bar: 0px } .page { grid-template-rows: none } .bar { position: static; height: auto; min-height: 60px } .mark { display: none } }
+@media (max-height: 30rem) { :root { scroll-padding-top: 1rem; --bar: 0px } .bar { position: relative; grid-row-end: auto; height: auto; min-height: 60px } .mark { display: none } }
+@media (max-height: 30rem) and (max-width: 60rem) { .page { grid-template-rows: auto auto auto auto auto } }
 @media (pointer: coarse) { .uses button, .facts a, summary, .corner a { padding-block: 4px } .check { padding-block: 6px } }
 @media (forced-colors: active) {
-  .tube[aria-pressed=true], .choices label:has(:checked), .uses button[aria-pressed=true], .check:has(:checked) .ink { outline: 2px solid Highlight; color: CanvasText }
+  :is(.tube, .loose)[aria-pressed=true], .choices label:has(:checked), .uses button[aria-pressed=true], .check:has(:checked) .ink { outline: 2px solid Highlight; color: CanvasText }
   .check input, .stamp, .search, select { border: 1px solid ButtonText } .check input:checked { background: Highlight; forced-color-adjust: none }
   #find-package { border: 1px solid ButtonText } input[type=search]:focus { outline: 2px solid Highlight; outline-offset: -2px }
   .plate { display: none }
+  .bar::before { background: Canvas }
   .hatch, .face { forced-color-adjust: none }
 }

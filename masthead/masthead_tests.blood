@@ -1,27 +1,37 @@
 namespace masthead
 
+priv fn red(p: Picture, x: u64, y: u64) -> u8 { p.pixels[(y * p.wide + x) * 4] }
 priv fn solid(p: Picture, x: u64, y: u64) -> bool { p.pixels[(y * p.wide + x) * 4 + 3] == 255 }
 
 test "every picture has the words knocked out clean, with ink around each letter" {
-    for (_, plate) in plates() {
+    for width in WIDTHS {
+        let plate = plate(width)
         let p = print(plate)
         assert p.pixels.len() == p.wide * p.high * 4
         for l in plate.lines {
             let letters = l.set()
+            let (dots, black) = (0u64, 0u64)
             assert std.f32.abs(letters[letters.len() - 1].right - l.right) < 0.1
             assert l.foot() < plate.foot - 5.0
             for y in l.top.to_u64()..l.foot().to_u64() {
-                for x in 0..p.wide { if within(letters, x.to_f32() + 0.5, y.to_f32() + 0.5) { assert !solid(p, x, y) } }
+                for x in 0..p.wide { if within(letters, x.to_f32() + 0.5, y.to_f32() + 0.5) {
+                    // Black, or the deep ink of a wall.
+                    assert red(p, x, y) < 130
+                    dots += 1
+                    if red(p, x, y) == 10 { black += 1 }
+                } }
                 // Between two letters stands a wall of ink from top to foot, and so it does before the first and after the last.
                 for i in 1..letters.len() { assert solid(p, ((letters[i - 1].right + letters[i].left) * 0.5).to_u64(), y) }
                 for x in 4..l.left.to_u64() - 1 { assert solid(p, x, y) && solid(p, p.wide - 1 - x, y) }
             }
+            assert black * 10 > dots * 7
         }
     }
 }
 
 test "the letters keep the proportions of their outlines" {
-    for (_, plate) in plates() {
+    for width in WIDTHS {
+        let plate = plate(width)
         for l in plate.lines {
             let b = l.set()[0]
             assert std.f32.abs((b.right - b.left) / (b.foot - b.top) - 864.0 / 1760.0) < 0.001
@@ -30,7 +40,8 @@ test "the letters keep the proportions of their outlines" {
 }
 
 test "nothing is cut off at the foot and the drips hang below the slab" {
-    for (_, plate) in plates() {
+    for width in WIDTHS {
+        let plate = plate(width)
         let p = print(plate)
         for x in 0..plate.wide { assert !solid(p, x, plate.high - 1) }
         for d in plate.drips { assert solid(p, d.x.to_u64(), (plate.foot + d.long - d.thick).to_u64()) }

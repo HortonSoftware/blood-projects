@@ -138,6 +138,9 @@ pub fn option(mut v: web.View<Msg>, value: str, text: str) {
 
 pub const FAILED: str = "The project list didn't load. Check your connection and reload the page."
 priv const NOTHING: str = "No project matches all of these filters. Remove one, or clear them to start again."
+priv const NOT_FOUND: str = "No project matches this search."
+/// Whether the search is all that narrows the list.
+priv fn only_search(p: Pick) -> bool { p.q != "" && p.kinds.is_empty() && p.filters() == 0 }
 
 priv fn list(s: State, mut v: web.View<Msg>) {
     v.div(class: "found") { v =>
@@ -148,14 +151,14 @@ priv fn list(s: State, mut v: web.View<Msg>) {
         v.el("button", key: "clear", id: "clear", hidden: !s.pick.any()) { v =>
             v.attr("type", "button")
             v.on_click(.Clear)
-            v.text("Clear filters")
+            v.text(if only_search(s.pick) { "Clear search" } else { "Clear filters" })
         }
     }
     if s.sheet == .Away { said(s, mut v) }
     // The key keeps this the same list when the status goes to the sheet and comes back. Without it the rows come back empty.
     v.ul(key: "list", id: "list") { v =>
         if s.phase != .Ready { return }
-        if s.found.shown.is_empty() { v.li(class: "none") { v => v.text(NOTHING) } }
+        if s.found.shown.is_empty() { v.li(class: "none") { v => v.text(if only_search(s.pick) { NOT_FOUND } else { NOTHING }) } }
         for at in 0..s.drawn {
             let i = s.found.shown[at]
             v.memo(i.to_u64() + 1, look_of(s, i)) { v => row(s, i, mut v) }

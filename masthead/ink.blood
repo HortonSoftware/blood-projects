@@ -7,29 +7,74 @@ struct Plate { wide: u64, high: u64, left: f32, right: f32, top: f32, foot: f32,
 @derive(Copy)
 struct Drip { x: f32, long: f32, thick: f32 }
 
-/// The tone of every dot, 0 to 1, row by row: `FLAT` is plain ink, 1 a glint. Below 0 there is no ink.
+/// The tone of every dot, 0 to 1, row by row: 0 is black, `FLAT` plain ink, 1 a glint. Below 0 there is nothing.
 fn tones(p: Plate) -> Vec<f32> {
     let letters: Vec<Letter> = []
     for l in p.lines { letters.append_move(l.set()) }
     let cut: Vec<bool> = []
     for y in 0..p.high { for x in 0..p.wide { cut.push(within(letters, x.to_f32() + 0.5, y.to_f32() + 0.5)) } }
+    let thick = p.thick()
     let out = Vec.with_capacity<f32>(p.wide * p.high)
     for y in 0..p.high {
         for x in 0..p.wide {
             let at = y * p.wide + x
             let (fx, fy) = (x.to_f32() + 0.5, y.to_f32() + 0.5)
+            if cut[at] {
+                out.push(wall(p, cut, x, y, thick))
+                continue
+            }
             let run = fy > p.foot - 4.0 && drips(p, fx, fy)
-            if cut[at] || !(slab(p, fx, fy) || run) {
+            if !(slab(p, fx, fy) || run) {
                 out.push(-1.0)
                 continue
             }
             // Under a letter the cut looks up into the light: a glint wherever that is level. To the right of one it is only lit.
             let under = y > 0 && cut[at - p.wide]
             let level = under && level_with(p, cut, x, y) >= 4
-            out.push(if level { 1.0 } else if under || (x > 0 && cut[at - 1]) { HOT } else if fy > p.foot { FLAT } else { light(p, fx, fy) })
+            out.push(if level { 1.0 } else if under || (x > 0 && cut[at - 1]) { HOT } else if fy < p.top + 5.0 && !slab(p, fx, fy - 1.0) { if light(p, fx, fy) > 0.12 { 1.0 } else { HOT } } else { face(p, fx, fy, run) })
         }
     }
     out
+}
+
+/// How deep the letters are cut, in dots: as far as the wall at their foot is seen.
+priv fn Plate.thick(p: Plate) -> u64 { std.f32.round(std.f32.clamp((p.lines[0].foot() - p.lines[0].top) * 0.13, 3.0, 9.0)).to_u64() }
+
+/// Inside of a letter: the cut goes straight down into the slab, and seen from above on the left its lower and its right wall show. They are deep ink
+/// with a sharp upper edge, the one at the side darker. Beyond them is black.
+priv fn wall(p: Plate, cut: [bool], x: u64, y: u64, thick: u64) -> f32 {
+    for n in 1..=thick {
+        let (over, down) = (x + n * 2 / 5, y + n)
+        if over >= p.wide || down >= p.high || cut[down * p.wide + over] { continue }
+        // The foot catches the light, a wall beside it does not.
+        let foot = !cut[down * p.wide + x]
+        let far = (n - 1).to_f32() / thick.to_f32()
+        return if foot { DEEP - far * 0.08 } else { 0.15 - far * 0.06 }
+    }
+    0.0
+}
+
+/// The upper side of the ink: lit from the left above, deep towards its lower edge and its right end, and uneven, as ink dries.
+priv fn face(p: Plate, x: f32, y: f32, run: bool) -> f32 {
+    let (tall, wide) = (p.foot - p.top, p.right - p.left)
+    if run && y > p.foot - 1.0 {
+        // A drip is round: a light line on its left, deep on its right.
+        for d in p.drips {
+            let u = (x - d.x) / d.thick
+            if std.f32.abs(u) > 1.6 { continue }
+            let low = y - (p.foot + d.long - d.thick)
+            if low > -d.thick * 1.6 && low < d.thick * 0.1 && u > -0.62 && u < -0.2 { return 1.0 }
+            return FLAT - std.f32.max(ramp(u, 0.0, 1.1), 1.0 - ramp(y - p.foot, 0.0, 6.0)) * 0.22
+        }
+    }
+    let (down, along) = ((y - p.top) / tall, (x - p.left) / wide)
+    let (blot, grain) = (noise(x * 0.035, y * 0.05, 31) - 0.5, noise(x * 0.16, y * 0.2, 32) - 0.5)
+    let shade = ramp(down + blot * 0.5, 0.3, 1.12) * 0.17 + ramp(along + down * 0.12, 0.55, 1.1) * 0.05 + std.f32.max(0.0, blot * 0.16 + grain * 0.07)
+    // The ink stands up from the page: its edges turn away from the light below and on the right, and into it above.
+    let (from_top, from_foot, from_right) = (y - p.top, p.foot - y, p.right - x)
+    let rim = std.f32.max(ramp(-from_foot, -7.0, -1.0), ramp(-from_right, -7.0, -1.0)) * 0.16
+    let lip = ramp(-from_top, -5.0, -1.5) * 0.09
+    std.f32.max(DEEP, FLAT + light(p, x, y) + lip - shade * (1.0 - light(p, x, y) * 2.6) - rim)
 }
 
 /// How long the level piece of a letter's lower edge is that this dot lies under.
@@ -53,23 +98,26 @@ fn torn(along: f32, side: u32) -> f32 {
     (if broad > 0.60 { 0.0f32 } else if broad > 0.32 { 1.0 } else { 2.0 }) + (if fine > 0.70 { 1.0f32 } else { 0.0 })
 }
 
-/// Whether a place is inside of a drip: wide where it leaves the slab, thin on its way, round at its end.
+/// Whether a place is inside of a drip: very wide where it leaves the slab, narrower on its way, round at its end.
 priv fn drips(p: Plate, x: f32, y: f32) -> bool {
     for d in p.drips {
         let down = std.f32.max(0.0, y - p.foot + 3.0)
         let end = p.foot + d.long - d.thick
         let away = std.f32.abs(x - d.x)
         let drop = std.f32.hypot(away, (y - end) * (if y < end { 0.6f32 } else { 1.0 }))
-        if drop < d.thick || (y < end && away < d.thick * 0.42 + d.thick * 2.4 * std.f32.exp(-down / 2.6)) { return true }
+        if drop < d.thick || (y < end && away < d.thick * 0.56 + d.thick * 3.4 * std.f32.exp(-down / (2.2 + d.long * 0.13))) { return true }
     }
     false
 }
 
-/// Plain ink, and across it one broad sweep of light with a soft edge.
+/// How much light lies on a place: one broad sweep across the ink with a soft edge, a thin one behind it, and one far to the right.
 priv fn light(p: Plate, x: f32, y: f32) -> f32 {
     let (tall, wide) = (p.foot - p.top, p.right - p.left)
-    let at = x - p.left + (y - p.top) * 0.62 - wide * SWEEP
+    let at = x - p.left + (y - p.top) * 0.62
     let half = tall * 0.27
-    mix(FLAT, HOT, 1.0 - ramp(std.f32.abs(at), half * 0.62, half * 1.35))
+    let first = wide * SWEEP
+    std.f32.max(band(at - first, half), std.f32.max(band(at - first - half * 2.0, half * 0.2) * 0.8, band(at - wide * 0.83, half * 0.4) * 0.6)) * (HOT - FLAT)
 }
 priv const SWEEP: f32 = 0.34
+/// 1 in the middle of a band, `off` from there less, and 0 beyond its soft edge.
+priv fn band(off: f32, half: f32) -> f32 { 1.0 - ramp(std.f32.abs(off), half * 0.62, half * 1.35) }
