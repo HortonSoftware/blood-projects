@@ -8,8 +8,6 @@ priv struct Pair {
     b: u64
     /// 0 to 1.
     strength: f64
-    /// Good enough only for a project that has no better one.
-    loose: bool = false
 }
 
 /// Links that a project may have before it takes no more from others.
@@ -23,9 +21,11 @@ priv const BESIEGED: u64 = 16
 /// Under this there is no link.
 priv const FLOOR: f64 = 0.2
 /// A project without any link gets its best one down to here.
-priv const LAST_FLOOR: f64 = 0.09
+priv const LAST_FLOOR: f64 = 0.14
 /// A term that more projects say than this finds nobody by itself.
 priv const COMMON: u64 = 900
+/// A subject that more owners name than this joins nobody by itself.
+priv const RARE: u64 = 60
 
 /// The projects that say each term, those of one owner next to each other.
 priv fn said_by(lex: Lexicon, projects: [Project]) -> Vec<Vec<u64>> {
@@ -84,8 +84,11 @@ priv fn weigh(mut lex: Lexicon, by: Vec<Vec<u64>>) {
         let telling = std.f64.clamp(0.25 + 0.75 * (mean - usual) / 0.07, 0.25, 1.4)
         lex.terms[t].weight = rarity[t] * telling * (if lex.terms[t].is_package { 0.6 } else if lex.terms[t].weak { 0.35 } else { 1.0 })
     }
-    for hits in mut lex.hits {
-        for h in mut hits { h.weight *= lex.terms[h.term].weight }
+    let habits = habits_of(lex, by)
+    for i in 0..lex.hits.len() {
+        let owner = lex.owner[i]
+        // "Apple silicon" under everything an owner makes says nothing about any of it.
+        for h in mut lex.hits[i] { h.weight *= lex.terms[h.term].weight * (if lex.terms[h.term].weak { damped(habits.lookup(owner * 1000000 + h.term) ?? 1) } else { 1.0 }) }
     }
 }
 
@@ -152,6 +155,12 @@ priv struct Found {
 /// Finds the links. Every project looks for its closest ones; then the strongest pairs are taken first.
 priv fn find_alike(lex: Lexicon, projects: [Project], by: Vec<Vec<u64>>) -> Found {
     let habits = habits_of(lex, by)
+    let not_alone: Set<str> = Set.new()
+    for w in pieces(NOT_ALONE) {
+        let _ = not_alone.insert(w.clone())
+        // "KDE Plasma" is said twice by "plasma".
+        for half in w.split("-") { let _ = not_alone.insert(half.clone()) }
+    }
     let lengths: Vec<f64> = []
     for hits in lex.hits {
         let sum = 0.0
@@ -188,10 +197,9 @@ priv fn find_alike(lex: Lexicon, projects: [Project], by: Vec<Vec<u64>>) -> Foun
         let taken: u64 = 0
         for p in best {
             if taken >= (if projects[i].follows { 2 } else { 14 }) { break }
-            let sound = is_sound(lex, p)
-            if !sound && (taken > 0 || !shares_subject(lex, p)) { continue }
+            if !is_sound(lex, p, not_alone) { continue }
             taken += 1
-            if projects[i].follows { follow.push(p) } else { wanted.push(Pair { a: std.num.min(p.a, p.b), b: std.num.max(p.a, p.b), strength: p.strength, loose: !sound }) }
+            if projects[i].follows { follow.push(p) } else { wanted.push(Pair { a: std.num.min(p.a, p.b), b: std.num.max(p.a, p.b), strength: p.strength }) }
         }
     }
     Found { pairs: choose(move wanted, lex.owner), follow }
@@ -219,7 +227,7 @@ priv fn choose(move wanted: Vec<Pair>, owner: [u64]) -> Vec<Pair> {
     let out: Vec<Pair> = []
     for round in 0u64..3 {
         for p in wanted {
-            if round < 2 && (p.loose || p.strength < FLOOR) { continue }
+            if round < 2 && p.strength < FLOOR { continue }
             let key = p.a * 1000000 + p.b
             if seen.contains(key) { continue }
             let same = owner[p.a] == owner[p.b]
@@ -252,7 +260,7 @@ priv fn shared(lex: Lexicon, a: u64, b: u64) -> Vec<Hit> {
     for h in lex.hits[a] {
         for g in lex.hits[b] {
             if g.term == h.term && h.weight * g.weight > 0.0 {
-                out.push(Hit { term: h.term, weight: h.weight * g.weight, name_only: h.name_only || g.name_only })
+                out.push(Hit { term: h.term, weight: h.weight * g.weight, name_only: h.name_only || g.name_only, told: h.told && g.told })
             }
         }
     }
@@ -271,27 +279,21 @@ priv fn overlap(a: str, b: str) -> bool {
     false
 }
 
-/// One shared word can be chance. A link needs a subject that both name, and that is either very telling or joined by a
-/// second term that says something else.
-priv fn is_sound(lex: Lexicon, p: Pair) -> bool {
+/// Subjects that are said of too many different things to join two projects without a second one.
+priv const NOT_ALONE: str = "no-cloud serious room systemd vm virtual-machine compiler react-native raspberry-pi riscv procedural-generation fault-tolerance tailwind plugin-system vulkan metal swiftui appkit pdf-reader background-removal tray scroll theme benchmark fuzzy-search lossless-compression state-machine session-restore package-url agent-skill skill wasi moment treemap claude-code codex mcp coding-agent ai-agent screen-recorder screenshot git game api-key kde gnome flac json csv sql docker kubernetes container cloudflare-worker clean-room pixel-art kde-plasma stdio-mcp stdio json-rpc gpu-accelerated jsx liquid-glass hermes-agent slug banking openai-compatible whatwg full-stack ci-cd ci puzzle-game arcade-game 3d-game push-to-talk discord-api heading launcher clipboard system-monitor"
+
+/// One shared word can be chance. A link needs a subject that both name and a second term that says something else, or a rare
+/// subject that is in both descriptions.
+priv fn is_sound(lex: Lexicon, p: Pair, not_alone: Set<str>) -> bool {
     let both = shared(lex, p.a, p.b)
     for h in both {
         let t = lex.terms[h.term]
         if t.is_package || t.weak || !(t.is_subject || t.text.contains("-")) { continue }
-        if !h.name_only && t.owners >= 3 && t.weight > (if t.text.contains("-") { 2.6 } else { 4.6 }) { return true }
+        if h.told && t.owners >= 3 && t.owners <= RARE && t.weight > 2.6 && !not_alone.contains(t.text) { return true }
         for other in both {
             let o = lex.terms[other.term]
-            if !o.is_package && o.weight > 0.6 && !overlap(t.text, o.text) { return true }
+            if !o.is_package && o.weight > 0.6 && other.weight > h.weight * 0.12 && !(not_alone.contains(t.text) && not_alone.contains(o.text)) && !(h.name_only && other.name_only) && !overlap(t.text, o.text) { return true }
         }
-    }
-    false
-}
-
-/// Whether both name a subject of two words or more, however common it is: "coding agent" says enough, "voice" does not.
-priv fn shares_subject(lex: Lexicon, p: Pair) -> bool {
-    for h in shared(lex, p.a, p.b) {
-        let t = lex.terms[h.term]
-        if !t.is_package && !t.weak && t.is_subject && !h.name_only && t.owners >= 3 && t.text.contains("-") { return true }
     }
     false
 }
@@ -307,6 +309,24 @@ priv fn reasons(lex: Lexicon, a: u64, b: u64) -> Vec<u64> {
             if overlap(lex.terms[o].text, lex.terms[h.term].text) { said = true }
         }
         if !said { out.push(h.term) }
+    }
+    out
+}
+
+/// Words that may help to say which region somebody is in, but that are a silly answer to why two belong together.
+priv const NO_ANSWER: str = "growing funny cute tiny wi-fi arch-linux hyprland omarchy control-plane brightness task-manager copilot cursor codex chatgpt tailwindcss tailwind dockerfile vault secret multi-tenant deterministic-replay lab gui daemon mobile shortcut copied"
+
+/// The pairs worth telling: at least one of their reasons is a real answer.
+priv fn worth_telling(lex: Lexicon, pairs: [Pair]) -> Vec<Pair> {
+    let hollow: Set<str> = Set.new()
+    for w in pieces(NO_ANSWER) { let _ = hollow.insert(w.clone()) }
+    let out: Vec<Pair> = []
+    for p in pairs {
+        for t in reasons(lex, p.a, p.b) {
+            if hollow.contains(lex.terms[t].text) { continue }
+            out.push(p)
+            break
+        }
     }
     out
 }

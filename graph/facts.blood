@@ -67,10 +67,10 @@ priv fn find_owners(projects: [Project], x: [f64], y: [f64]) -> Vec<Arrow> {
     out
 }
 
-/// A package that more projects use than this is no sign of anything.
-priv const PLAIN_PACKAGE: u64 = 300
-/// How much two projects must share: about two rare packages, or four that are less so.
-priv const ENOUGH: f64 = 9.0
+/// A package that more projects use than this is no sign of anything: what is left are such as arrow, cbor and grpc.
+priv const PLAIN_PACKAGE: u64 = 35
+/// How much two projects must share: at least two rare packages.
+priv const ENOUGH: f64 = 10.6
 
 /// Pairs that use at least two of the same uncommon packages, the closest three for each project.
 priv fn find_packages(projects: [Project], owner: [u64]) -> Vec<Pair> {

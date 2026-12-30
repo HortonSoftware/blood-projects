@@ -71,3 +71,17 @@ test "words are read without addresses, sizes and endings" {
 test "a name is taken apart where people join words" {
     assert spaced("BloodTetrisGame").lower() == "blood tetris game"
 }
+
+test "a link isn't told when its only reason says nothing" {
+    let all = a_crowd()
+    for k in 0u64..3 { all.push(a_project("w$k/fi$k", "Something about Wi-Fi", ["wi-fi"])) }
+    let lex = read_terms(all)
+    let by = said_by(lex, all)
+    weigh(mut lex, by)
+    let id = NONE
+    for t in 0..lex.terms.len() { if lex.terms[t].text == "wi-fi" { id = t } }
+    assert id != NONE
+    let pair = Pair { a: 80, b: 81, strength: 0.5 }
+    assert !reasons(lex, 80, 81).is_empty()
+    assert worth_telling(lex, [pair]).is_empty()
+}

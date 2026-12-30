@@ -46,24 +46,53 @@ test "dots of a region stay closer to it than to another" {
     }
 }
 
-test "an opening is two busy regions that speak alike without links" {
-    // Six subjects; the first two share words, the others share none.
+/// Subjects that forty projects each are about; the first two both go with "neural network", and nobody does both of them.
+priv fn openings_in(more: [Project], notes: Notes) -> Vec<Gap> {
     let world: Vec<Project> = []
-    for g in 0u64..6 {
+    for topic in ["chess", "speech", "neural-network", "invoice", "weather", "recipe"] {
         for k in 0u64..40 {
-            let words = match g { 0 => "chess with neural network on laptop hardware", 1 => "speech with neural network on laptop hardware", 2 => "invoice printer for tax offices", 3 => "weather radar over mountains", 4 => "recipe scaler for bakeries", _ => "bird songs by season" }
-            world.push(a_project("o$g-$k/p$g-$k", words, []))
+            let with: Vec<str> = [topic.clone()]
+            if (topic == "chess" || topic == "speech") && k < 20 { with.push("neural-network") }
+            if topic == "invoice" && k < 20 { with.push("recipe") }
+            if topic == "weather" && k < 20 { with.push("recipe") }
+            world.push(a_project("$topic$k/one$k", "", with))
         }
     }
+    for p in more { world.push(p.clone()) }
     let lex = read_terms(world)
     let by = said_by(lex, world)
     weigh(mut lex, by)
-    let regions: Vec<Region> = [Region { name: "r$g", x: 0, y: 0, n: 40, words: [], level: 0 } for g in 0u64..6]
-    let pairs: Vec<Pair> = []
-    for g in 0u64..6 {
-        for k in 0u64..39 { pairs.push(Pair { a: g * 40 + k, b: g * 40 + k + 1, strength: 0.5, loose: false }) }
+    let subjects = Subjects.new(lex, Tongue.new(), false)
+    let regions: Vec<Region> = []
+    let subject: Vec<u64> = []
+    for i in [0u64, 40, 80, 120, 160, 200] {
+        let slug = world[i].topics[0].clone()
+        regions.push(Region { name: slug.clone(), slug, x: 0, y: 0, n: 40, words: [], level: 0 })
+        subject.push(subjects.named_by(lex.hits[i])[0])
     }
-    let gaps = find_gaps(lex, regions, [i / 40 for i in 0u64..240], pairs)
+    find_gaps(lex, regions, subject, subjects, world, notes)
+}
+
+test "an opening is there only when somebody has read it and nobody does both" {
+    let read = Notes.read("", "speech / chess")
+    let gaps = openings_in([], read)
     assert [(o.a, o.b, o.have) for o in gaps] == [(0, 1, 0)]
-    assert !gaps[0].near.is_empty()
+    assert gaps[0].near.is_empty() && gaps[0].expect > 0
+    assert openings_in([], Notes.read("", "")).is_empty()
+    // Many of one owner count as one.
+    let mine: Vec<Project> = [a_project("one/own$k", "", ["chess", "speech"]) for k in 0u64..5]
+    for o in openings_in(mine, read) { assert o.have == 1 && o.near.len() == 1 }
+    let others: Vec<Project> = [a_project("other$k/own$k", "", ["chess", "speech"]) for k in 0u64..9]
+    assert openings_in(others, read).is_empty()
+}
+
+test "the notes are read, and no name in them is too long or there twice" {
+    let few = Notes.read("a = one thing\nb =\nnonsense", "a / b")
+    assert (few.names.lookup("a") ?? "none") == "one thing" && (few.names.lookup("b") ?? "none").is_empty()
+    assert few.openings.contains("a/b") && few.openings.contains("b/a")
+    let names: Set<str> = Set.new()
+    for n in Notes.new().names.values_view() {
+        assert n.len() <= LONGEST
+        assert n.is_empty() || names.insert(n.clone())
+    }
 }

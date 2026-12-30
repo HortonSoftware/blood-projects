@@ -6,16 +6,24 @@ priv struct Land {
     of: Vec<u64>
     /// The big region around each small one.
     big: Vec<u64>
-    /// Names from before; `""` where a name has yet to be found.
-    names: Vec<str>
-    big_names: Vec<str>
+    /// Names from before; without a slug where a name has yet to be found.
+    marks: Vec<Mark>
+    big_marks: Vec<Mark>
+}
+
+/// How a region is called, and what it goes by in addresses.
+priv struct Mark {
+    name: str = ""
+    slug: str = ""
 }
 
 /// Fewer projects than this are no region.
-priv const LEAST: u64 = 14
+priv const LEAST: u64 = 12
+/// Nor is one that has fewer votes, when many projects of one owner share a few.
+priv const FEWEST_VOTES: f64 = 10.0
 /// How many big regions the map aims for.
-priv const MOST_BIG: u64 = 22
-priv const GRAIN: f64 = 6.0
+priv const MOST_BIG: u64 = 26
+priv const GRAINS: [f64; 8] = [4.0, 5.0, 6.0, 7.0, 8.0, 10.0, 12.0, 15.0]
 /// The least size of the groups that the regions are made of.
 priv const SEEDLING: u64 = 5
 /// Groups with this much in common are about one thing.
@@ -24,13 +32,39 @@ priv const ONE_THING: f64 = 0.95
 priv const MOST_SMALL: u64 = 130
 /// How much the links count beside the words when a project looks for its region.
 priv const LINKS_SAY: f64 = 0.4
+/// How well a project's words must fit a region, when it names what the region is about, when it has a link into it, and otherwise.
+priv const FITS_BY_NAME: f64 = 0.05
+priv const FITS_BY_LINK: f64 = 0.16
+priv const FITS: f64 = 0.2
+priv const CROWD: u64 = 5
 /// Under this mean fit a region is about nothing.
 priv const MURMUR: f64 = 0.24
 
-/// Finds the regions in `net`, and gives those a place that are only in `whole`.
+/// Finds the regions in `net`, and gives those a place that are only in `whole`. How fine the first groups are decides much of what comes
+/// out, so it tries a few and keeps the one where most projects name what their region is about.
 priv fn new_land(lex: Lexicon, projects: [Project], net: Net, whole: Net) -> Land {
+    let of = Vec.filled<u64>(projects.len(), NONE)
+    let most: f64 = -1.0
+    for grain in GRAINS {
+        let next = find_regions(lex, projects, net, whole, grain)
+        let good = clear(lex, next)
+        if good > most {
+            most = good
+            of = next.clone()
+        }
+    }
+    let count = renumber(mut of)
+    let size = sizes(of, count)
+    let placed: u64 = 0
+    for s in size { placed += s }
+    let big = gather(kinship_of_big(net, lex, projects, of, count), size, Enough { most: MOST_BIG, limit: placed / 8 })
+    let big_count = renumber(mut big)
+    Land { of, big, marks: [Mark {} for c in 0..count], big_marks: [Mark {} for b in 0..big_count] }
+}
+
+priv fn find_regions(lex: Lexicon, projects: [Project], net: Net, whole: Net, grain: f64) -> Vec<u64> {
     // First many small groups that are each about one thing, then those together that belong together.
-    let of = communities(net, GRAIN)
+    let of = communities(net, grain)
     let seeds = dissolve_small(net, mut of, SEEDLING)
     let kin = kinship(net, lex, projects, of, seeds)
     join_groups(mut of, gather(kin, sizes(of, seeds), Enough { floor: ONE_THING, limit: MOST_SMALL }))
@@ -43,14 +77,166 @@ priv fn new_land(lex: Lexicon, projects: [Project], net: Net, whole: Net) -> Lan
     }
     refine(lex, net, some, mut of)
     let _ = dissolve_small(net, mut of, LEAST)
+    sharpen(lex, net, mut of)
+    part_strangers(lex, renumber(mut of), mut of)
+    let _ = dissolve_few(lex, mut of)
+    for kind in [Left.Plain, Left.Broad, Left.Interface] {
+        settle_loose(lex, projects, whole, renumber(mut of), mut of)
+        found_more(lex, projects, kind, mut of)
+    }
+    join_same(lex, subjects_of_all(lex), MOST_SMALL * 3 / 2, mut of)
+    let _ = dissolve_few(lex, mut of)
+    settle_loose(lex, projects, whole, renumber(mut of), mut of)
+    // Which packages somebody uses doesn't say what it is.
+    for i in 0..of.len() { if is_silent(projects[i]) { of[i] = NONE } }
+    let _ = dissolve_few(lex, mut of)
+    // Joining and taking in have changed what the regions say.
+    part_strangers(lex, renumber(mut of), mut of)
+    let _ = dissolve_few(lex, mut of)
+    settle_loose(lex, projects, whole, renumber(mut of), mut of)
+    of
+}
+
+/// Whether a project says nothing of what it is about.
+priv fn is_silent(p: Project) -> bool { p.description.is_empty() && p.topics.is_empty() }
+
+/// How clear a set of regions is: the projects that name what their region is about, less half of those that don't.
+priv fn clear(lex: Lexicon, all: [u64]) -> f64 {
+    let of = all.to_vec()
     let count = renumber(mut of)
-    settle_loose(lex, projects, whole, count, mut of)
+    let subjects = subjects_of_all(lex)
+    let topics = topics_of(lex, subjects, of, count)
+    let votes = votes_in(lex.owner, of)
+    let sum = 0.0
+    for i in 0..of.len() {
+        if of[i] == NONE { continue }
+        let mine = topics[of[i]]
+        let names_it = !mine.is_empty() && !subjects.is_broad[mine[0].id] && subjects.named_by(lex.hits[i]).contains(mine[0].id)
+        sum += votes[i] * (if names_it { 1.0 } else { -0.5 })
+    }
+    sum
+}
+
+/// What the projects without a region are gathered by: one subject, a wider one, or last that they are for the command line or a terminal.
+@derive(Eq, Copy)
+priv enum Left { Plain, Broad, Interface }
+
+/// Kinship, and more of it for regions that one wider subject is true of.
+priv fn kinship_of_big(net: Net, lex: Lexicon, projects: [Project], of: [u64], count: u64) -> Vec<Vec<f64>> {
+    let kin = kinship(net, lex, projects, of, count)
+    let wide = Subjects.new(lex, Tongue.new(), true)
+    let topics = topics_of(lex, wide, of, count)
+    for a in 0..count {
+        for b in 0..count {
+            if a == b { continue }
+            for t in topics[a] {
+                for u in topics[b] {
+                    if t.id == u.id && wide.is_broad[t.id] { kin[a][b] += 1.2 * t.share * u.share }
+                }
+            }
+        }
+    }
+    kin
+}
+
+/// Makes the regions be about one thing each: those with the same subject are joined, and one without a subject that is true of enough of it
+/// is taken apart along its links.
+priv fn sharpen(lex: Lexicon, net: Net, mut of: Vec<u64>) {
+    let subjects = subjects_of_all(lex)
+    for round in 0u64..5 {
+        join_same(lex, subjects, MOST_SMALL, mut of)
+        let count = renumber(mut of)
+        let topics = topics_of(lex, subjects, of, count)
+        let next = count
+        for c in 0..count {
+            if !topics[c].is_empty() && !subjects.is_broad[topics[c][0].id] { continue }
+            let who: Vec<u64> = [i for i in 0..of.len() if of[i] == c]
+            let part = communities(part_of(net, who), 1.5)
+            let pieces = renumber(mut part)
+            let big = sizes(part, pieces)
+            for k in 0..who.len() { of[who[k]] = if big[part[k]] < LEAST / 2 { NONE } else { next + part[k] } }
+            next += pieces
+        }
+        refine(lex, net, next, mut of)
+        let _ = renumber(mut of)
+        if round < 4 { let _ = dissolve_few(lex, mut of) }
+    }
+}
+
+priv fn subjects_of_all(lex: Lexicon) -> Subjects { Subjects.new(lex, Tongue.new(), false) }
+
+/// Joins regions that are about the same thing, up to a size.
+priv fn join_same(lex: Lexicon, subjects: Subjects, limit: u64, mut of: Vec<u64>) {
+    let count = renumber(mut of)
+    let topics = topics_of(lex, subjects, of, count)
     let size = sizes(of, count)
-    let placed: u64 = 0
-    for s in size { placed += s }
-    let big = gather(kinship(net, lex, projects, of, count), size, Enough { most: MOST_BIG, limit: placed / 8 })
-    let big_count = renumber(mut big)
-    Land { of, big, names: Vec.filled<str>(count, ""), big_names: Vec.filled<str>(big_count, "") }
+    let joined: Vec<u64> = [c for c in 0..count]
+    let first: Map<u64, u64> = Map.new()
+    for c in 0..count {
+        if topics[c].is_empty() || subjects.is_broad[topics[c][0].id] { continue }
+        let id = topics[c][0].id
+        if first.lookup(id) is .Some(to) && size[to] + size[c] <= limit {
+            joined[c] = to
+            size[to] += size[c]
+        } else { first.insert(id, c) }
+    }
+    join_groups(mut of, joined)
+}
+
+/// Those that are left and name one subject make a region of it when there are enough of them, the largest first.
+priv fn found_more(lex: Lexicon, projects: [Project], kind: Left, mut of: Vec<u64>) {
+    let subjects = subjects_of_all(lex)
+    let named: Vec<Vec<u64>> = [if of[i] == NONE && !projects[i].follows { subjects.named_by([h for h in lex.hits[i] if !h.name_only]) } else { [] } for i in 0..of.len()]
+    // "Terminal" or "image" alone is no subject.
+    let vague = [subjects.is_broad[id] != (kind == .Broad) for id in 0..subjects.names.len()]
+    for t in 0..lex.terms.len() {
+        let interface = lex.terms[t].text == "cli" || lex.terms[t].text == "tui"
+        if if kind == .Interface { !interface } else { interface || lex.terms[t].weak && kind == .Plain } { for id in subjects.of_term[t] { vague[id] = true } }
+    }
+    let next = of.len()
+    for round in 0u64..60 {
+        let owners: Vec<Set<u64>> = [Set.new() for n in subjects.names]
+        for i in 0..of.len() {
+            if of[i] != NONE { continue }
+            for id in named[i] { if !vague[id] { let _ = owners[id].insert(lex.owner[i]) } }
+        }
+        let best: u64 = 0
+        for id in 1..owners.len() {
+            if owners[id].len() > owners[best].len() { best = id }
+        }
+        if owners.is_empty() || owners[best].len() < LEAST { break }
+        for i in 0..of.len() {
+            if of[i] == NONE && named[i].contains(best) { of[i] = next }
+        }
+        next += 1
+    }
+}
+
+/// Lets regions go that have too few owners to be about more than one person's work.
+priv fn dissolve_few(lex: Lexicon, mut of: Vec<u64>) -> u64 {
+    let count = renumber(mut of)
+    let heard = Vec.filled<f64>(count, 0.0)
+    let votes = votes_in(lex.owner, of)
+    for i in 0..of.len() {
+        if of[i] != NONE { heard[of[i]] += votes[i] }
+    }
+    for c in mut of {
+        if c != NONE && heard[c] < FEWEST_VOTES { c = NONE }
+    }
+    renumber(mut of)
+}
+
+/// The links among a few, under numbers of their own.
+priv fn part_of(net: Net, who: [u64]) -> Net {
+    let number: Map<u64, u64> = Map.new()
+    for k in 0..who.len() { number.insert(who[k], k) }
+    let out = Net.new(who.len())
+    for k in 0..who.len() {
+        for e in net.near[who[k]] {
+            if number.lookup(e.to) is .Some(to) { out.near[k].push(Edge { to, weight: e.weight }) }
+        }
+    }
+    out
 }
 
 /// Lets each project move to the region that it fits best by its links and its words together, a few times over.
@@ -115,29 +301,67 @@ priv fn join_groups(mut of: Vec<u64>, joined: [u64]) {
     }
 }
 
-/// Those that no region took go to where their links are, or else to the region that speaks most like them. One without any link stays out.
+/// Takes in those without a region whose words fit one: they name what it is about, or say much of what it says. A link into it helps,
+/// but is not enough by itself. What a region says changes with those it takes in, so it goes on until nobody new fits.
 priv fn settle_loose(lex: Lexicon, projects: [Project], net: Net, count: u64, mut of: Vec<u64>) {
-    for round in 0u64..3 {
+    let subjects = subjects_of_all(lex)
+    for round in 0u64..12 {
+        let said = voices(lex, of, count)
+        let topics = topics_of(lex, subjects, of, count)
         let next = of.clone()
+        let moved: u64 = 0
+        let crowd: Map<u64, u64> = Map.new()
         for i in 0..of.len() {
-            if of[i] == NONE && !projects[i].follows { next[i] = strongest(net, of, i) }
+            if of[i] != NONE { crowd.insert(of[i] * 1000000 + lex.owner[i], (crowd.lookup(of[i] * 1000000 + lex.owner[i]) ?? 0) + 1) }
+        }
+        for i in 0..of.len() {
+            if of[i] != NONE || projects[i].follows || is_silent(projects[i]) || lex.hits[i].is_empty() { continue }
+            let best = belongs(lex, net, said, topics, subjects, crowd, of, i)
+            if best == NONE { continue }
+            next[i] = best
+            moved += 1
         }
         of = next.clone()
+        if moved == 0 { break }
     }
-    let said = voices(lex, of, count)
-    let next = of.clone()
-    for i in 0..of.len() {
-        if of[i] != NONE || projects[i].follows || net.near[i].is_empty() { continue }
-        let most = 0.0
-        for c in 0..count {
-            let f = fit(lex.hits[i], said[c])
-            if f > most {
-                most = f
-                next[i] = c
-            }
+}
+
+/// The region that `i` fits well enough, or `NONE`.
+priv fn belongs(lex: Lexicon, net: Net, said: [Map<u64, f64>], topics: [Vec<Topic>], subjects: Subjects, crowd: Map<u64, u64>, of: [u64], i: u64) -> u64 {
+    let named = subjects.named_by(lex.hits[i])
+    let best = NONE
+    let most = 0.0
+    let toward = Vec.filled<f64>(said.len(), 0.0)
+    let all = 0.0
+    for e in net.near[i] {
+        if of[e.to] != NONE { toward[of[e.to]] += e.weight }
+        all += e.weight
+    }
+    for c in 0..said.len() {
+        let f = fit(lex.hits[i], said[c])
+        let names_it = !topics[c].is_empty() && named.contains(topics[c][0].id)
+        // An owner who has many in a region already writes alike about everything; more of them have to name its subject.
+        if !names_it && (crowd.lookup(c * 1000000 + lex.owner[i]) ?? 0) >= CROWD { continue }
+        let least = if names_it { FITS_BY_NAME } else if toward[c] > 0.0 { FITS_BY_LINK } else { FITS }
+        let s = f + LINKS_SAY * toward[c] / std.f64.max(all, 0.2)
+        if f >= least && s > most {
+            most = s
+            best = c
         }
     }
-    of = next.clone()
+    best
+}
+
+/// Lets those go that neither name what their region is about nor say much of what it says, however they came there.
+priv fn part_strangers(lex: Lexicon, count: u64, mut of: Vec<u64>) {
+    let subjects = subjects_of_all(lex)
+    let said = voices(lex, of, count)
+    let topics = topics_of(lex, subjects, of, count)
+    for i in 0..of.len() {
+        if of[i] == NONE || topics[of[i]].is_empty() { continue }
+        let least = if subjects.named_by(lex.hits[i]).contains(topics[of[i]][0].id) { FITS_BY_NAME } else { FITS_BY_LINK }
+        if fit(lex.hits[i], said[of[i]]) < least { of[i] = NONE }
+    }
 }
 
 /// The map before, seen from the list of today.
@@ -147,8 +371,8 @@ priv struct Old {
     /// Its small region then.
     of: Vec<u64>
     big: Vec<u64>
-    names: Vec<str>
-    big_names: Vec<str>
+    marks: Vec<Mark>
+    big_marks: Vec<Mark>
     wide: f64
     high: f64
     ring: Spot
@@ -161,6 +385,10 @@ priv fn remember(projects: [Project], before: Option<Before>) -> Option<Old> {
     let d = b.drawing
     let own = count_own(projects)
     if own * 10 > d.since * 13 || own * 10 < d.since * 7 || d.size.len() != 2 || d.ring.len() != 2 || d.x.len() != b.names.len() { return .None }
+    // A map from before regions had slugs.
+    for r in d.regions {
+        if r.slug.is_empty() { return .None }
+    }
     let at: Map<str, u64> = Map.new()
     for i in 0..b.names.len() { at.insert(std.text.ascii_lower_str(b.names[i]), i) }
     let spot: Vec<Option<Spot>> = []
@@ -180,23 +408,23 @@ priv fn remember(projects: [Project], before: Option<Before>) -> Option<Old> {
     let small: Map<u64, u64> = Map.new()
     let bigs: Map<u64, u64> = Map.new()
     let big: Vec<u64> = []
-    let names: Vec<str> = []
-    let big_names: Vec<str> = []
+    let marks: Vec<Mark> = []
+    let big_marks: Vec<Mark> = []
     for k in 0..d.regions.len() {
         if !used.contains(k) { continue }
         let home = d.regions[k].inside ?? k
         let id = bigs.lookup(home) ?? bigs.len()
         if id == bigs.len() {
             bigs.insert(home, id)
-            big_names.push(d.regions[home].name.clone())
+            big_marks.push(Mark { name: d.regions[home].name.clone(), slug: d.regions[home].slug.clone() })
         }
         small.insert(k, small.len())
         big.push(id)
-        names.push(if home == k { "" } else { d.regions[k].name.clone() })
+        marks.push(if home == k { Mark {} } else { Mark { name: d.regions[k].name.clone(), slug: d.regions[k].slug.clone() } })
     }
     let of = [if r == NONE { NONE } else { small.lookup(r) ?? NONE } for r in then]
     .Some(Old {
-        spot, of, big, names, big_names, wide: d.size[0].to_f64(), high: d.size[1].to_f64(),
+        spot, of, big, marks, big_marks, wide: d.size[0].to_f64(), high: d.size[1].to_f64(),
         ring: Spot { x: d.ring[0].to_f64(), y: d.ring[1].to_f64() }, since: d.since,
     })
 }
@@ -213,14 +441,15 @@ priv fn land_from(old: Old, lex: Lexicon, projects: [Project], net: Net) -> Land
         let c = old.of[i]
         if projects[i].follows { continue }
         if c == NONE {
-            free[i] = true
+            // Who was outside before has no links that say where to go.
+            free[i] = old.spot[i] is .None
             continue
         }
         if head[c] == NONE { head[c] = i }
         start[i] = head[c]
     }
     let s = Groups.new(net, Vec.filled<f64>(n, 0.0), start)
-    let _ = s.settle(net, free, GRAIN)
+    let _ = s.settle(net, free, GRAINS[0])
     let known: Map<u64, u64> = Map.new()
     for c in 0..count {
         if head[c] != NONE { known.insert(head[c], c) }
@@ -228,8 +457,8 @@ priv fn land_from(old: Old, lex: Lexicon, projects: [Project], net: Net) -> Land
     let members = sizes(s.of, n)
     let of = Vec.filled<u64>(n, NONE)
     let big = old.big.clone()
-    let names = old.names.clone()
-    let big_names = old.big_names.clone()
+    let marks = old.marks.clone()
+    let big_marks = old.big_marks.clone()
     for i in 0..n {
         if projects[i].follows { continue }
         let g = s.of[i]
@@ -240,7 +469,7 @@ priv fn land_from(old: Old, lex: Lexicon, projects: [Project], net: Net) -> Land
             of[i] = big.len()
             // Its big region is found below.
             big.push(NONE)
-            names.push("")
+            marks.push(Mark {})
         }
     }
     settle_loose(lex, projects, net, big.len(), mut of)
@@ -256,14 +485,14 @@ priv fn land_from(old: Old, lex: Lexicon, projects: [Project], net: Net) -> Land
                 }
             }
             if best == c {
-                big[c] = big_names.len()
-                big_names.push("")
+                big[c] = big_marks.len()
+                big_marks.push(Mark {})
             } else {
                 big[c] = big[best]
             }
         }
     }
-    Land { of, big, names, big_names }
+    Land { of, big, marks, big_marks }
 }
 
 /// Whom each follower goes to: a fork to its parent, another to the project it is most like.

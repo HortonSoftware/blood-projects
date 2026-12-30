@@ -26,6 +26,8 @@ pub struct Hit {
     weight: f64
     /// Whether only the project's name says it. Names are often a pun, so that is weak evidence.
     name_only: bool = false
+    /// Whether its description says it, near the beginning.
+    told: bool = false
 }
 
 pub struct Term {
@@ -51,6 +53,8 @@ pub struct Lexicon {
 
 /// Words that say nothing about what a project is for.
 priv const STOP: str = """
+python-library partial grimoire endorsed affiliated strike poraui bla ti hidden fused
+scratch from-scratch cdylib import imports zero-import vector-pass exercise
 x86-64 pretty gpl gplv2 gplv3 gpl-3 agpl agplv3 lgpl mit-license apache-2 mpl operating tale tales recording streaming
 a an the of for and to in with from on by is are it its as at or that this your you i my we our they their them he she his her one two three four five six seven eight nine ten no not
 into over than then there here when where which while who what why how all any each every some many more most much few less least other another same own only just also even still yet too very
@@ -78,6 +82,7 @@ don doesn isn aren won re ve ll vs etc eg ie am pm ok yes
 
 /// Words that are true of too many projects to join two of them: they only help another term along.
 priv const WEAK: str = """
+ubuntu debian fedora tcp udp objective-c hot-reload window-app dmg kde gnome x11 win32-api rtx antigravity grok opencode anthropic openai
 web-ui tanstack pcm wav
 macos mac osx windows linux unix ios ipados android arm wasm webassembly wasm32 web browser desktop mobile server client cli gui ui api sdk rust python typescript javascript node nodejs go golang c c++ java swift kotlin ruby php
 performance parallel concurrent async offline local local-first self-hosted privacy private apple silicon apple-silicon cross-platform command-line command terminal data text model runtime interface program-synthesis
@@ -89,6 +94,7 @@ usage account request response content color colour animation effect render rend
 
 /// Different spellings of one thing.
 priv const SAME: str = """
+macos-menu=menu-bar launcher-app=launcher app-launcher=launcher keyboard-launcher=launcher spotlight-alternative=launcher clipboard-manager=clipboard clipboard-history=clipboard awesome-list=awesome git-history=git resource-monitor=system-monitor hardware-monitor=system-monitor
 k8s=kubernetes py=python postgres=postgresql pg=postgresql golang=go js=javascript ts=typescript db=database osx=macos mac=macos wasm=webassembly wasm32=webassembly wasm32-unknown-unknown=webassembly nodejs=node node-js=node
 terminal-ui=tui terminal-user-interface=tui text-user-interface=tui terminal-interface=tui terminal-app=tui commandline=cli command-line=cli command-line-tool=cli command-line-interface=cli cli-tool=cli cli-app=cli
 stt=speech-to-text speech-recognition=speech-to-text automatic-speech-recognition=speech-to-text asr=speech-to-text dictation=speech-to-text voice-dictation=speech-to-text voice-to-text=speech-to-text transcription=speech-to-text tts=text-to-speech speech-synthesis=text-to-speech
@@ -338,20 +344,23 @@ priv struct Gathered {
     ids: Vec<u64> = []
     weights: Vec<f64> = []
     name_only: Vec<bool> = []
+    told: Vec<bool> = []
 }
 
 /// Keeps the loudest time a project says a term.
-priv fn Gathered.add(mut g: Gathered, id: u64, weight: f64, name_only: bool) {
+priv fn Gathered.add(mut g: Gathered, id: u64, weight: f64, name_only: bool, told: bool) {
     for k in 0..g.ids.len() {
         if g.ids[k] == id {
             g.weights[k] = std.f64.max(g.weights[k], weight)
             g.name_only[k] = g.name_only[k] && name_only
+            g.told[k] = g.told[k] || told
             return
         }
     }
     g.ids.push(id)
     g.weights.push(weight)
     g.name_only.push(name_only)
+    g.told.push(told)
 }
 
 /// The number of a term, which is new when nobody said it before. `.None` for a word that says nothing.
@@ -369,10 +378,10 @@ priv fn hits_of(p: Project, text: Text, phrases: Set<str>, tables: Tables, mut i
     let g = Gathered {}
     for t in text.topics {
         let whole = std.text.join(t, "-")
-        if term_id(whole, tables, mut ids, mut terms) is .Some(id) { g.add(id, 1.6, false) }
+        if term_id(whole, tables, mut ids, mut terms) is .Some(id) { g.add(id, 1.6, false, false) }
         if t.len() > 1 && !tables.stop.contains(whole) {
             for w in t {
-                if term_id(w, tables, mut ids, mut terms) is .Some(id) { g.add(id, 0.5, false) }
+                if term_id(w, tables, mut ids, mut terms) is .Some(id) { g.add(id, 0.5, false, false) }
             }
         }
     }
@@ -386,9 +395,9 @@ priv fn hits_of(p: Project, text: Text, phrases: Set<str>, tables: Tables, mut i
             ids.insert(key, id)
             terms.push(Term { text: "$u package", weak: true, is_package: true })
         }
-        g.add(id, 0.4, false)
+        g.add(id, 0.4, false, false)
     }
-    [Hit { term: g.ids[k], weight: g.weights[k], name_only: g.name_only[k] } for k in 0..g.ids.len()]
+    [Hit { term: g.ids[k], weight: g.weights[k], name_only: g.name_only[k], told: g.told[k] } for k in 0..g.ids.len()]
 }
 
 /// Reads running text: the longest phrase that is known, or else the word. The words of a phrase count too, but less.
@@ -402,6 +411,7 @@ priv fn say_all(words: [str], phrases: Set<str>, tables: Tables, in_name: bool, 
         }
         // What a project is comes first in its description; what it happens to support comes later.
         let weight = (if in_name { 0.6 } else { 1.0 }) * (if said < 14 { 1.0 } else if said < 28 { 0.7 } else { 0.45 })
+        let told = !in_name && said < 20
         let long: u64 = 1
         let phrase = words[at].clone()
         let best = ""
@@ -415,12 +425,12 @@ priv fn say_all(words: [str], phrases: Set<str>, tables: Tables, in_name: bool, 
             }
         }
         if long > 1 {
-            if term_id(best, tables, mut ids, mut terms) is .Some(id) { g.add(id, weight * 1.3, in_name) }
+            if term_id(best, tables, mut ids, mut terms) is .Some(id) { g.add(id, weight * 1.3, in_name, told) }
             for k in 0..long {
-                if term_id(words[at + k], tables, mut ids, mut terms) is .Some(id) { g.add(id, weight * 0.5, in_name) }
+                if term_id(words[at + k], tables, mut ids, mut terms) is .Some(id) { g.add(id, weight * 0.5, in_name, told) }
             }
         } else if term_id(words[at], tables, mut ids, mut terms) is .Some(id) {
-            g.add(id, weight, in_name)
+            g.add(id, weight, in_name, told)
         }
         at += long
         said += long

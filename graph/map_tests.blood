@@ -50,9 +50,11 @@ test "each subject becomes a region with a name of its own" {
         for t in 0..s { assert d.r[t * 30] != d.r[s * 30] }
     }
     let names: Set<str> = Set.new()
+    let slugs: Set<str> = Set.new()
     for r in d.regions {
         assert names.insert(r.name.clone())
         assert !r.name.is_empty()
+        assert slugs.insert(r.slug.clone()) && !r.slug.is_empty() && !r.slug.contains(" ")
     }
 }
 
@@ -94,6 +96,7 @@ test "a new project and one that is gone leave the others where they were" {
         assert (after.x[i], after.y[i]) == (before.x[was], before.y[was])
     }
     assert after.regions[after.r[0].to_u64()].name == before.regions[before.r[60].to_u64()].name
+    for i in 1u64..100 { assert after.regions[after.r[i + 1].to_u64()].slug == before.regions[before.r[if i < 37 { i } else { i + 1 }].to_u64()].slug }
     assert spots_of(after).len() == next.len()
 }
 

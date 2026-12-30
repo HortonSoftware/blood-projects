@@ -202,6 +202,7 @@ priv fn strongest(g: Net, of: [u64], i: u64) -> u64 {
 
 /// What the projects of each group say, as a direction of length 1.
 priv fn voices(lex: Lexicon, of: [u64], count: u64) -> Vec<Map<u64, f64>> {
+    let votes = votes_in(lex.owner, of)
     let out: Vec<Map<u64, f64>> = [Map.new() for i in 0..count]
     for i in 0..of.len() {
         if of[i] == NONE { continue }
@@ -210,7 +211,7 @@ priv fn voices(lex: Lexicon, of: [u64], count: u64) -> Vec<Map<u64, f64>> {
         if length == 0.0 { continue }
         let c = of[i]
         for h in lex.hits[i] {
-            if h.weight > 0.0 { out[c].insert(h.term, (out[c].lookup(h.term) ?? 0.0) + h.weight / length.sqrt()) }
+            if h.weight > 0.0 { out[c].insert(h.term, (out[c].lookup(h.term) ?? 0.0) + votes[i] * h.weight / length.sqrt()) }
         }
     }
     for m in mut out {
@@ -226,6 +227,17 @@ priv fn alike_voices(a: Map<u64, f64>, b: Map<u64, f64>) -> f64 {
     let sum = 0.0
     a.for_each { t, v => sum += v * (b.lookup(t) ?? 0.0) }
     sum
+}
+
+/// How well a project's words fit what a region says, 0 to 1.
+priv fn fit(hits: [Hit], voice: Map<u64, f64>) -> f64 {
+    let sum = 0.0
+    let length = 0.0
+    for h in hits {
+        length += square(h.weight)
+        sum += h.weight * (voice.lookup(h.term) ?? 0.0)
+    }
+    if length > 0.0 { sum / length.sqrt() } else { 0.0 }
 }
 
 priv fn same_kinds(a: Map<str, f64>, b: Map<str, f64>) -> f64 {
