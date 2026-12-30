@@ -1,0 +1,2 @@
+/// The header of the page: BUILT WITH BLOOD knocked out of one slab of wet red ink. start/ writes it into docs/.
+Package { name: "masthead", src: ".", caps: [], test_caps: [] }

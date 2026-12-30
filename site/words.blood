@@ -20,6 +20,12 @@ pub fn short(n: u64) -> str {
 }
 pub fn count_of(n: u64, one: str) -> str { "${grouped(n)} $one${if n == 1 { "" } else { "s" }}" }
 
+/// "Web and APIs" is "web and APIs", and "AI and agents" stays as it is.
+pub fn quiet(name: str) -> str {
+    if name.len() < 2 || name.byte(1) < 'a' || name.byte(1) > 'z' { return name.clone() }
+    "${std.text.lower(name[0..1])}${name[1..]}"
+}
+
 priv const MONTHS: [str; 12] = [
     "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"
 ]

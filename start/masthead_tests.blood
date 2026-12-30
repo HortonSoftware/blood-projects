@@ -1,0 +1,13 @@
+namespace start.masthead
+
+test "a picture comes out of its PNG file as it went in" {
+    let p = masthead.Picture { wide: 2, high: 2, pixels: [220, 31, 59, 255, 0, 0, 0, 0, 0, 0, 0, 0, 220, 31, 59, 255] }
+    let file = png(p)
+    assert file[0..8] == b"\x89PNG\r\n\x1a\n"
+    let at = std.bytes.find(file, 0, file.len(), b"IDAT")
+    let n = std.bytes.find(file, 0, file.len(), b"IEND")
+    // Between the names: the data, its sum, and how long the end is.
+    let rows = std.compress.deflate.inflate_zlib(file[at + 4..n - 8], std.compress.deflate.Options {})?
+    // Red is the first colour and nothing the second; the second row is the difference to the first.
+    assert rows == [2, 0x01, 2, 0x0F]
+}
