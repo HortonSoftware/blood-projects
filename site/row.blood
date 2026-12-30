@@ -14,14 +14,14 @@ pub fn row(s: State, i: u32, mut v: web.View<Msg>) {
     let name = d.bit(p.name).to_owned()
     let cut = p.slash.to_u64()
     v.li(class: if p.traits & ORG != 0 { "project org" } else { "project" }) { v =>
-        v.el("img") { v =>
-            v.attr("src", "https://github.com/${name[0..std.num.max(cut, 1) - 1]}.png?size=80")
+        v.span(class: "face") { v => v.el("img") { v =>
+            v.attr("src", "https://github.com/${name[0..std.num.max(cut, 1) - 1]}.png?size=88")
             v.attr("alt", "")
             v.attr("loading", "lazy")
-            v.attr("width", "40")
-            v.attr("height", "40")
+            v.attr("width", "44")
+            v.attr("height", "44")
             v.attr("referrerpolicy", "no-referrer")
-        }
+        } }
         v.div(class: "what") { v =>
             v.h3 { v =>
                 out_link(mut v, "https://github.com/$name", "a") { v =>
@@ -33,7 +33,7 @@ pub fn row(s: State, i: u32, mut v: web.View<Msg>) {
             facts(d, p, mut v)
             if p.uses.len > 0 {
                 v.div(class: "uses") { v =>
-                    v.span { v => v.text("Uses") }
+                    v.span { v => v.text("uses") }
                     for u in d.uses(p) {
                         let word = d.bit(d.packages[u.to_u64()].name).to_owned()
                         let key = "use-$u"
@@ -47,29 +47,26 @@ pub fn row(s: State, i: u32, mut v: web.View<Msg>) {
                     }
                 }
             }
-            others(d, p.used_by, "Used by ${count_of(p.used_by.len.to_u64(), "project")}", mut v)
-            others(d, p.builds_on, "Builds on ${count_of(p.builds_on.len.to_u64(), "community package")}", mut v)
+            others(d, p.used_by, "used by ${count_of(p.used_by.len.to_u64(), "project")}", mut v)
+            others(d, p.builds_on, "builds on ${count_of(p.builds_on.len.to_u64(), "community package")}", mut v)
         }
         v.div(class: "numbers") { v =>
             v.p { v =>
                 v.el("strong") { v => v.text(grouped(p.stars.to_u64())) }
                 v.text(if p.stars == 1 { " star" } else { " stars" })
             }
-            v.p(class: "when") { v => v.text("updated ${ago(p.pushed, s.now)}") }
             if p.share is .Some(w) { share(w, mut v) }
+            v.p(class: "when") { v => v.text("updated ${ago(p.pushed, s.now)}") }
         }
     }
 }
 
-/// How much of the code is Blood: ten strokes, red for each ten per cent.
+/// How much of the code is Blood, as words and as a bar.
 priv fn share(w: u8, mut v: web.View<Msg>) {
-    let red = std.num.max(1, (w.to_u64() + 5) / 10)
-    v.p(class: "share") { v =>
-        v.text(if w == 0 { "under 1% Blood" } else { "$w% Blood" })
-        v.span(class: "hatch", decorative: true) { v =>
-            v.el("i") { v => v.text(std.text.repeat("/", red)) }
-            v.text(std.text.repeat("/", 10 - red))
-        }
+    v.p(class: "share") { v => v.text(if w == 0 { "under 1% Blood" } else { "$w% Blood" }) }
+    v.el("progress", class: "hatch", decorative: true) { v =>
+        v.attr("max", "100")
+        v.attr("value", "${std.num.max(w, 1)}")
     }
 }
 
@@ -90,7 +87,7 @@ priv fn facts(d: Data, p: Project, mut v: web.View<Msg>) {
     if all.is_empty() && p.site.len == 0 { return }
     v.div(class: "facts") { v =>
         for f in all { v.span { v => v.text(f) } }
-        if p.site.len > 0 { out_link(mut v, d.bit(p.site), "site") { v => v.text("Website") } }
+        if p.site.len > 0 { out_link(mut v, d.bit(p.site), "site") { v => v.text("website") } }
     }
 }
 

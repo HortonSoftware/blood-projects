@@ -1,7 +1,7 @@
 //! The rack on its canvas: one dot of the picture is one dot of the canvas, and the style sheet makes them large.
 namespace site
 
-pub const RACK_WIDE: u32 = 400
+pub const RACK_WIDE: u32 = 600
 pub const RACK_HIGH: u32 = 70
 
 /// Red, green, blue and how solid, for each of the inks of the package rack.

@@ -3,17 +3,18 @@ namespace site
 
 pub fn draw(s: State, mut v: web.View<Msg>) {
     v.header(class: "top") { v =>
-        v.h1 { v => v.text("Projects built with Blood") }
-        v.p(id: "tally") { v =>
-            v.text("An unofficial list of public GitHub projects that use the ")
-            v.link("https://blood-lang.org/") { v => v.text("Blood language") }
-            v.text(".")
-            if s.phase == .Ready { v.text(" ${grouped(s.own)} as of ${long_date(s.data.taken)}.") }
+        v.nav(class: "corner", label: "Elsewhere") { v =>
+            v.link("https://blood-lang.org/") { v => v.text("blood lang") }
+            v.span(class: "between", decorative: true) { _v => }
+            v.link("https://github.com/HortonSoftware/blood-projects") { v => v.text("source") }
         }
+        // The place of the big picture: 1200 by 340 on a desk.
+        v.div(class: "art") { v => v.h1 { v => v.text("Built with Blood") } }
     }
+    v.div(class: "intro") { v => intro(s, mut v) }
+    v.div(class: "bar", role: "search") { v => bar(s, mut v) }
     v.section(class: "rack", label: "Type of project") { v => tubes(s, mut v) }
     v.main { v =>
-        v.div(class: "bar") { v => bar(s, mut v) }
         v.div(class: "columns") { v =>
             v.div(id: "filters-home") { v => if s.sheet == .Away { filters(s, mut v) } }
             v.section(key: "results", id: "results", class: if s.turned { "turned" } else { "" }, label: "Projects", tab: .Skip) { v => list(s, mut v) }
@@ -40,16 +41,41 @@ pub fn draw(s: State, mut v: web.View<Msg>) {
     }
     v.footer { v =>
         v.p { v =>
-            v.text("Unofficial. Line counts and part of the list come from ")
+            v.text("line counts and part of the list come from ")
             v.link("https://github.com/anomalyco/blood-watch") { v => v.text("Blood Watch") }
-            v.text(". ")
-            v.link("https://github.com/HortonSoftware/blood-projects") { v => v.text("Source on GitHub") }
+            v.text(".")
         }
     }
 }
 
-/// The picture of the rack, and over each tube a button with its number and its name. "No clear type" stands beside the rack.
+/// What this is, how much of it there is, and whose it is not.
+priv fn intro(s: State, mut v: web.View<Msg>) {
+    v.p { v =>
+        v.text("public projects on GitHub that use ")
+        v.span(class: "stamp") { v => v.text("Blood") }
+        v.text(", a new programming language.")
+    }
+    v.p(id: "tally") { v =>
+        if s.phase != .Ready { return }
+        v.span(class: "stamp") { v => v.text(count_of(s.own, "project")) }
+        v.text(" as of ")
+        v.span(class: "day") { v => v.text(long_date(s.data.taken)) }
+        v.text(". ")
+        v.span(class: "then") { v =>
+            v.text("${grouped(s.mostly)} of them are ")
+            v.span(class: "stamp") { v => v.text("mostly Blood") }
+            v.text(".")
+        }
+    }
+    v.p(class: "whose") { v =>
+        v.span { v => v.text("unofficial.") }
+        v.text(" not made by Anomaly, the makers of Blood.")
+    }
+}
+
+/// The picture of the rack, and over each tube a button with its number and its name. "No clear type" stands above it.
 priv fn tubes(s: State, mut v: web.View<Msg>) {
+    v.h2 { v => v.text("Type") }
     v.div(class: "strip") { v =>
         v.div(id: "kinds", role: "group", label: "Type of project") { v =>
             v.el("canvas", id: "rack", decorative: true) { v =>
@@ -78,11 +104,13 @@ priv fn tubes(s: State, mut v: web.View<Msg>) {
 }
 
 priv fn bar(s: State, mut v: web.View<Msg>) {
+    // Seen once the introduction above it has scrolled away.
+    v.span(class: "mark", decorative: true) { v => v.span(class: "stamp") { v => v.text("Built with Blood") } }
     v.label(class: "search") { v =>
-        v.span(class: "hidden") { v => v.text("Search projects") }
+        v.span(class: "hidden") { v => v.text("Search names, descriptions and topics") }
         v.el("input", key: "q", id: "q") { v =>
             v.attr("type", "search")
-            v.attr("placeholder", "Search names, descriptions and topics")
+            v.attr("placeholder", if s.phase == .Ready { "search ${count_of(s.own, "project")}" } else { "search projects" })
             v.attr("autocomplete", "off")
             v.attr("spellcheck", "false")
             v.attr("enterkeyhint", "search")

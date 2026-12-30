@@ -10,12 +10,12 @@ pub fn filters(s: State, mut v: web.View<Msg>) {
         v.label(class: "line") { v =>
             v.span { v => v.text("Licence") }
             v.el("select", key: "license", id: "license") { v =>
-                option(mut v, "", "Any")
+                option(mut v, "", "any")
                 for l in s.data.licences {
                     let name = s.data.bit(l.name).to_owned()
                     option(mut v, name, name)
                 }
-                option(mut v, "none", "None given")
+                option(mut v, "none", "none given")
                 v.value(match s.pick.licence { .Any => "", .NoneGiven => "none", .Is(i) => s.data.bit(s.data.licences[i.to_u64()].name).to_owned() })
                 v.on(web.CHANGE) { e => .Some(.Licensed(e.value.clone())) }
             }
@@ -23,7 +23,7 @@ pub fn filters(s: State, mut v: web.View<Msg>) {
         v.label(class: "line") { v =>
             v.span { v => v.text("Blood version") }
             v.el("select", key: "version", id: "version") { v =>
-                option(mut v, "", "Any")
+                option(mut v, "", "any")
                 for i in 0..s.data.versions.len() {
                     let n = version_text(s.data.versions[i])
                     option(mut v, n, if i == 0 { n.clone() } else { "$n or newer" })
@@ -64,7 +64,7 @@ priv fn packages(s: State, mut v: web.View<Msg>) {
         v.el("legend") { v => v.text("Uses Blood package") }
         v.el("input", key: "find-package", id: "find-package", label: "Find a package") { v =>
             v.attr("type", "search")
-            v.attr("placeholder", "Find a package")
+            v.attr("placeholder", "find a package")
             v.attr("autocomplete", "off")
             v.attr("spellcheck", "false")
             v.value(s.wanted)

@@ -51,7 +51,6 @@ pub fn draw(scene: Scene, width: u32, height: u32, mut out: Vec<u8>) {
     s.dots.resize_u8(all, NOTHING)
     let n = scene.tubes.len()
     let p = plan(n, width, height)
-    boards(mut s, p)
     for i in 0..n {
         let t = scene.tubes[i]
         let mid = middle(n, width, i).to_i64()

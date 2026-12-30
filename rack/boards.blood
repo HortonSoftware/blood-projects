@@ -1,49 +1,7 @@
-//! What the tubes stand in: an upper board with holes, a lower one with hollows, two posts, and the light and shade on them.
+//! What is around a tube: the hole in the board it hangs from, and the red light it throws below. The page prints the board itself.
 namespace rack
 
-priv fn boards(mut s: Sheet, p: Plan) {
-    let post = std.f32.max(1.0, std.f32.round(3.0 * p.k)).to_i64()
-    for y in p.under..p.shelf {
-        for x in 0..post {
-            let t: f32 = if x == 0 { 0.62 } else { 0.24 }
-            s.tone(x, y, t, GLASS)
-            s.tone(p.wide - 1 - x, y, if x == post - 1 { 0.62 } else { 0.12 }, GLASS)
-        }
-    }
-    board(mut s, p, p.board, p.front, p.under)
-    board(mut s, p, p.shelf, p.ledge, p.foot)
-    // The table: what is left of the light under the rack.
-    let deep = std.f32.max(1.0, (p.high - p.foot).to_f32())
-    for y in p.foot..p.high {
-        let t = 0.2 * (1.0 - ((y - p.foot).to_f32() + 0.5) / deep)
-        for x in 0..p.wide { if inked(x, y, t, GLASS) != BLACK { s.put(x, y, DIM_PAPER) } }
-    }
-}
-
-/// One board: its top from `top`, its front from `front` to `end`, screwed on between the tubes.
-priv fn board(mut s: Sheet, p: Plan, top: i64, front: i64, end: i64) {
-    for y in top..front {
-        let t = 0.06 + 0.22 * (y - top).to_f32() / std.f32.max(1.0, (front - top).to_f32())
-        for x in 0..p.wide { s.tone(x, y, t, GLASS) }
-    }
-    let high = std.f32.max(1.0, (end - front - 2).to_f32())
-    for y in front..end {
-        let t = 0.29 - 0.17 * (y - front - 1).to_f32() / high
-        for x in 0..p.wide {
-            if y == front { s.put(x, y, PAPER) } else if y == end - 1 { s.put(x, y, DIM_PAPER) } else { s.tone(x, y, t, GLASS) }
-        }
-    }
-    if end - front < 6 { return }
-    let size = (end - front - 2) / 2
-    let y = front + 1 + (end - front - 2 - size) / 2
-    for i in 1..p.tubes {
-        let x = i.to_i64() * p.wide / p.tubes.to_i64() - size / 2
-        for r in -1i64..=size { for c in -1i64..=size { if y + r > front && y + r < end - 1 { s.put(x + c, y + r, BLACK) } } }
-        for r in 0..size { for c in 0..size { s.put(x + c, y + r, if r == 0 || c == 0 { PAPER } else { DIM_PAPER }) } }
-    }
-}
-
-/// The hole that a tube goes through, and under it, on the lower board, its shadow and its red light.
+/// The hole that a tube goes through, and under it its red light.
 priv fn holes(mut s: Sheet, p: Plan, t: Tube, mid: i64, dim: bool) {
     ring(mut s, mid, (p.board + p.front).to_f32() / 2.0, p.half + 2.0, p.flat + 1.0, p.board, p.front)
     let low = p.ground - 0.5

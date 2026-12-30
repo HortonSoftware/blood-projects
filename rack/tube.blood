@@ -61,7 +61,7 @@ priv fn tube(mut s: Sheet, p: Plan, t: Tube, mid: i64, i: u32, dim: bool) {
             }
             if t.shown > 0.0 && fy >= top && fy > p.under.to_f32() {
                 let tone = wet(p, b, dx, u, fy, top, deep)
-                s.tone(x, y, if dim && tone < 0.9 { tone * 0.55 } else { tone }, blood)
+                s.tone(x, y, if dim && tone < 0.9 { tone * 0.82 } else { tone }, blood)
                 continue
             }
             // Dry glass: nearly nothing, a streak of light on the left and a thin one on the right.
