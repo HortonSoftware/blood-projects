@@ -1,0 +1,21 @@
+//! The rack on its canvas: one dot of the picture is one dot of the canvas, and the style sheet makes them large.
+namespace site
+
+pub const RACK_WIDE: u32 = 400
+pub const RACK_HIGH: u32 = 70
+
+/// Red, green, blue and how solid, for each of the inks of the package rack.
+priv const INKS: [[u8; 4]; 6] = [
+    [0, 0, 0, 0], [0xf2, 0xf2, 0xf2, 255], [0xdc, 0x1f, 0x3a, 255], [0x0a, 0x0a, 0x0a, 255], [0x7c, 0x14, 0x26, 255], [0x6a, 0x6a, 0x6a, 255]
+]
+
+pub fn State.paint(s: State, mut c: web.Cmds<Msg>) {
+    let dots: Vec<u8> = []
+    rack.draw(s.rack, RACK_WIDE, RACK_HIGH, mut dots)
+    let rgba: Vec<u8> = Vec.with_capacity(dots.len() * 4)
+    for d in dots { for part in INKS[d.to_u64()] { rgba.push(part) } }
+    let to = web.Canvas2d.new()
+    to.size(RACK_WIDE.to_f32(), RACK_HIGH.to_f32(), 1.0)
+    to.put_rgba(0, 0, RACK_WIDE, RACK_HIGH, rgba)
+    c.canvas2d("#rack", to.to_vec())
+}

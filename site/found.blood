@@ -1,0 +1,101 @@
+//! Filtering, sorting and counting: one pass over all projects, which notes for each which of the filters it fails.
+namespace site
+
+/// A bit for each filter that a project can fail.
+priv const BY_Q: u16 = 1
+priv const BY_KIND: u16 = 2
+priv const BY_PACKAGE: u16 = 4
+priv const BY_STARS: u16 = 8
+priv const BY_ACTIVE: u16 = 16
+priv const BY_LICENCE: u16 = 32
+priv const BY_VERSION: u16 = 64
+priv const BY_ONLY: u16 = 128
+priv const BY_ALSO: u16 = 256
+
+/// What passes, in its order, and the numbers beside the filters. A filter's own numbers leave that filter out: they say what picking it would give.
+pub struct Found {
+    pub shown: Vec<u32> = []
+    pub kinds: Vec<u32> = []
+    pub packages: Vec<u32> = []
+    pub only: [u32; 4] = [0, 0, 0, 0]
+    /// How many each would add to what is there.
+    pub also: [u32; 4] = [0, 0, 0, 0]
+}
+
+pub fn find(d: Data, p: Pick, order: [u32]) -> Found {
+    let words = std.text.split_whitespace(std.text.lower(p.q))
+    let kinds: u16 = 0
+    for k in p.kinds { kinds |= (1u32 << k.to_u32()).to_u16() }
+    let stars = STARS[p.stars.to_u64()].2
+    // Counted back from when the list was made, so that this keeps working as the list ages.
+    let since = d.taken - ACTIVE[p.active.to_u64()].2 * 1440
+    let only = bits(ONLY, p.only)
+    let also = bits(ALSO, p.also)
+    let out = Found { kinds: Vec.filled(d.kinds.len() + 1, 0), packages: Vec.filled(d.packages.len(), 0) }
+    for i in order {
+        let x = d.projects[i.to_u64()]
+        let fails: u16 = 0
+        for w in words { if !within(d, x.words, w) { fails |= BY_Q; break } }
+        if kinds != 0 && x.kinds & kinds == 0 { fails |= BY_KIND }
+        if !p.packages.is_empty() && !uses_all(d.uses(x), p.packages) { fails |= BY_PACKAGE }
+        if x.stars < stars { fails |= BY_STARS }
+        if p.active != 0 && x.pushed < since { fails |= BY_ACTIVE }
+        let licensed = match p.licence { .Any => true, .NoneGiven => x.licence.is_none(), .Is(l) => if x.licence is .Some(have) { have == l } else { false } }
+        if !licensed { fails |= BY_LICENCE }
+        if p.version != 0 && (x.version ?? 0) < p.version { fails |= BY_VERSION }
+        if x.traits & only != only { fails |= BY_ONLY }
+        let hidden = x.traits & HIDDEN
+        if hidden & ~also != 0 { fails |= BY_ALSO }
+
+        if fails & ~BY_KIND == 0 { for k in 0..out.kinds.len() { if x.kinds >> k.to_u16() & 1 == 1 { out.kinds[k] += 1 } } }
+        if fails & ~BY_ALSO == 0 && hidden != 0 {
+            for a in 0..ALSO.len() { if hidden & ALSO[a].2 != 0 && hidden & ~also & ~ALSO[a].2 == 0 { out.also[a] += 1 } }
+        }
+        if fails != 0 { continue }
+        out.shown.push(i)
+        for u in d.uses(x) { out.packages[u.to_u64()] += 1 }
+        for o in 0..ONLY.len() { if x.traits & ONLY[o].2 != 0 { out.only[o] += 1 } }
+    }
+    out
+}
+priv fn within(d: Data, b: Bit, word: str) -> bool { std.text.find_sub_in(d.text, b.at.to_u64(), (b.at + b.len).to_u64(), word) is .Some(_) }
+priv fn uses_all(has: [u16], wanted: Vec<u16>) -> bool {
+    for w in wanted {
+        let there = for h in has { if h == w { break true } } else { false }
+        if !there { return false }
+    }
+    true
+}
+
+/// All projects in one of the orders of SORTS. Those that are equal stay as they are in the list.
+pub fn order_by(d: Data, sort: u8) -> Vec<u32> {
+    let all = [i.to_u32() for i in 0..d.projects.len()]
+    if SORTS[sort.to_u64()].0 == "name" {
+        all.sort_by_key { i => name_key(d, d.projects[i.to_u64()]) }
+        return all
+    }
+    // Most first: the first thing counts more than any number of stars.
+    all.sort_by_key { i =>
+        let x = d.projects[i.to_u64()]
+        let first: u64 = match SORTS[sort.to_u64()].0 {
+            "new" => (x.born + 100_000).to_u64()
+            "updated" => (x.pushed + 1).to_u64()
+            "used" => x.used_by.len.to_u64()
+            "lines" => if x.lines is .Some(n) { n.to_u64() + 1 } else { 0 }
+            _ => 0
+        }
+        let second = if SORTS[sort.to_u64()].0 == "updated" { 0u64 } else { x.stars.to_u64() }
+        u64.MAX - (first << 28 | second)
+    }
+    all
+}
+/// The name without its owner, so that letters come after numbers, those after signs, and capitals count as small letters.
+priv fn name_key(d: Data, x: Project) -> str {
+    let name = d.bit(x.name)
+    let out = std.bytes.Bytes.new()
+    for i in x.slash.to_u64()..name.len() {
+        let b = name.byte(i)
+        out.push_byte(if b == '_' { 1 } else if b == '-' { 2 } else if b == '.' { 3 } else if b >= 'A' && b <= 'Z' { b + 32 } else { b & 127 })
+    }
+    out.into_str_lossy()
+}

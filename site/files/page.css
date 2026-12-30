@@ -1,0 +1,221 @@
+/* The page's look: near-black paper, bone ink and blood red. It is the manner of blood-lang.org, written anew; the fonts are OpenMono and Anton,
+   both under the SIL Open Font License, with their texts in fonts/. */
+@font-face { font-family: Kinky; font-weight: 400; font-display: swap; src: url(fonts/openmono-kinky-400.woff2) format("woff2") }
+@font-face { font-family: Kinky; font-weight: 700; font-display: swap; src: url(fonts/openmono-brand-700.woff2) format("woff2") }
+@font-face { font-family: Cond; font-weight: 500; font-display: swap; src: url(fonts/openmono-cond-500.woff2) format("woff2") }
+@font-face { font-family: Anton; font-display: swap; src: url(fonts/anton.woff2) format("woff2") }
+/* Stand-ins as wide and as high, so that nothing moves when the fonts arrive. */
+@font-face { font-family: "Kinky Stand-in"; src: local("Menlo"), local("Consolas"), local("DejaVu Sans Mono"), local("Courier New"); size-adjust: 99.66%; ascent-override: 92%; descent-override: 24%; line-gap-override: 0% }
+@font-face { font-family: "Cond Stand-in"; src: local("Menlo"), local("Consolas"), local("Courier New"); size-adjust: 87.2%; ascent-override: 92%; descent-override: 24%; line-gap-override: 0% }
+@font-face { font-family: "Anton Stand-in"; src: local("Impact"), local("Haettenschweiler"), local("Arial Narrow Bold"); size-adjust: 98.9%; ascent-override: 98%; descent-override: 18%; line-gap-override: 0% }
+
+:root {
+  color-scheme: dark;
+  --ground: #0a0a0a; --panel: #121110; --rule: #262524; --guide: #666564; --edge: #767473;
+  --ink: #f2f2f2; --body: #dcdad6; --quiet: #a2a2a2; --quieter: #898989;
+  --red: #dc1f3a; --plate: #ee2f49; --hot: #f4475f;
+  --text: Kinky, "Kinky Stand-in", ui-monospace, Menlo, Consolas, monospace;
+  --head: Cond, "Cond Stand-in", var(--text);
+  --word: Anton, "Anton Stand-in", Impact, sans-serif;
+  --gutter: clamp(15px, 2.5vw, 48px);
+  --bar: 74px;
+  font: 400 15px/1.6 var(--text);
+  font-variant-ligatures: none;
+  font-synthesis: none;
+  -webkit-text-size-adjust: 100%;
+  background: var(--ground);
+  color: var(--body);
+  overflow-anchor: none;
+  scroll-padding-top: calc(var(--bar) + 12px);
+}
+* { box-sizing: border-box }
+body { margin: 0; background: radial-gradient(ellipse 620px 460px at 12% 40px, #170b0d, transparent) no-repeat }
+h1, h2, h3, p, ul, fieldset, legend { margin: 0; padding: 0; border: 0; font: inherit; min-width: 0 }
+ul { list-style: none }
+a { color: inherit; text-decoration: none }
+button, input, select { margin: 0; padding: 0; border: 0; border-radius: 0; background: none; color: inherit; font: inherit; letter-spacing: inherit }
+button, select, summary, label, a { cursor: pointer; -webkit-tap-highlight-color: transparent }
+[hidden] { display: none !important }
+::placeholder { color: var(--quieter); opacity: 1; text-overflow: ellipsis }
+::selection { background: var(--red); color: #fff }
+:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px }
+#results:focus { outline: none }
+input[type=search]::-webkit-search-cancel-button { display: none }
+.hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap }
+.inks { position: absolute; width: 0; height: 0 }
+.skip { position: absolute; z-index: 9; left: var(--gutter); top: -4rem; padding: .3em 1ch; background: var(--ink); color: var(--ground) }
+.skip:focus { top: .6rem }
+.noscript { padding: 1rem var(--gutter); color: var(--ink) }
+
+.top, .rack, main, footer { max-width: calc(1200px + 2 * var(--gutter)); margin-inline: auto; padding-inline: var(--gutter) }
+
+/* ---- head ---- */
+.top { padding-top: clamp(26px, 3.4vw, 46px) }
+h1 { font: 400 clamp(40px, 6.1vw, 76px)/1.04 var(--word); text-transform: uppercase; color: var(--ink); text-wrap: balance; filter: url(#ink-type) }
+#tally { margin-top: .8em; min-height: 1.6em; color: var(--quiet); text-wrap: pretty }
+#tally a, footer a { color: var(--hot) }
+#tally a:hover, footer a:hover { color: #fff }
+
+/* ---- the rack: a picture of 400 by 70 dots, each as large as --dot, and a button over every tube ---- */
+.rack { --dot: 3px; --slot: calc(100 * var(--dot) / 3); margin-top: 14px }
+.strip { margin-inline: calc(-1 * var(--gutter)); padding-inline: var(--gutter); overflow-x: auto; overflow-y: hidden; scrollbar-width: none; scroll-padding-inline: 60px }
+#kinds { position: relative; display: grid; grid-template-columns: repeat(12, var(--slot)) auto; width: max-content; min-height: calc(70 * var(--dot) + 64px) }
+#rack { position: absolute; left: 0; top: 0; width: calc(400 * var(--dot)); height: calc(70 * var(--dot)); image-rendering: pixelated; pointer-events: none }
+.tube { position: relative; display: flex; align-items: flex-start; justify-content: center; padding: calc(70 * var(--dot) + 6px) 3px 0; text-align: center }
+.tube .words { position: relative; display: block; max-width: 100% }
+.tube b { display: block; font: 500 17px/1.3 var(--head); color: var(--ink); letter-spacing: .02em }
+.tube .name { display: block; font: 500 12.5px/1.25 var(--head); color: var(--quiet); overflow-wrap: anywhere }
+.tube:hover .name { color: var(--ink) }
+.tube:focus-visible { outline-offset: -2px }
+/* Where the rack scrolls, it starts at what is picked. */
+@media (max-width: 78.99rem) { .tube[aria-pressed=true] { scroll-initial-target: nearest } }
+.tube.loose { width: 110px }
+@media (min-width: 79rem) {
+  .strip { overflow: visible }
+  .tube.loose { position: absolute; right: 0; top: -42px; width: auto; padding: 4px 0 }
+  .tube.loose .words { display: flex; align-items: baseline; gap: 1ch }
+}
+
+/* ---- stamps: black on a plate of red ink with worn edges ---- */
+.stamp, .tube[aria-pressed=true] b, .check:has(:checked) .ink, .uses button[aria-pressed=true] { position: relative; z-index: 0; color: var(--ground); font-weight: 700 }
+:is(.stamp, .tube[aria-pressed=true] b, .check:has(:checked) .ink, .uses button[aria-pressed=true])::before { content: ""; position: absolute; z-index: -1; inset: 0 -.4ch; background: var(--plate); filter: url(#ink-1) }
+.stamp::before { inset: 0 }
+.tube[aria-pressed=true] b { width: fit-content; margin-inline: auto; padding-inline: .2ch; font-family: var(--text); font-size: 15px; line-height: 22px }
+.tube[aria-pressed=true] .name { color: var(--ink) }
+
+/* ---- the bar with the search, which stays while the list scrolls ---- */
+.bar { position: sticky; top: 0; z-index: 5; display: flex; align-items: flex-end; gap: 28px; height: var(--bar); margin-top: 10px; padding-bottom: 12px; background: linear-gradient(var(--ground) calc(100% - 10px), transparent) }
+.search { flex: 1; min-width: 0 }
+input[type=search] { display: block; width: 100%; border-bottom: 1px solid var(--edge); caret-color: var(--hot); color: var(--ink); outline: none }
+input[type=search]:hover { border-color: var(--quiet) }
+input[type=search]:focus { border-bottom: 2px solid var(--red); padding-bottom: 0 }
+#q { height: 46px; font-size: 19px }
+.sort, .line { display: flex; align-items: baseline; gap: 1.4ch; color: var(--quiet); white-space: nowrap }
+select { appearance: none; height: 34px; padding-right: 2.4ch; border-bottom: 1px solid var(--edge); color: var(--ink); text-overflow: ellipsis; background: url(arrow.svg) right 55%/10px 6px no-repeat }
+select:hover { border-color: var(--ink) }
+option { background: var(--panel); color: var(--ink) }
+/* While the sheet is open its button is there on a wide screen too, so that the focus can come back to it. */
+#open-filters:not(.held) { display: none }
+#open-filters { height: 34px; border-bottom: 1px solid var(--edge); color: var(--hot); white-space: nowrap }
+
+/* ---- filters ---- */
+.columns { display: grid; grid-template-columns: 260px minmax(0, 1fr); gap: 0 56px; align-items: start; margin-top: 12px }
+#filters-home { position: sticky; top: var(--bar); max-height: calc(100dvh - var(--bar)); overflow-y: auto; scrollbar-width: none; margin-left: -6px; padding: 10px 6px 40px }
+#filters { display: grid; grid-template-columns: minmax(0, 1fr); gap: 28px }
+legend, .line > span, #sheet-title { font: 500 18px/1.3 var(--head); letter-spacing: .04em; text-transform: uppercase; color: var(--ink) }
+legend { margin-bottom: 10px }
+.choices { display: flex; gap: 1.6ch }
+.choices label { position: relative; padding: 2px 0 6px; color: var(--quiet); font: 500 15px/1.4 var(--head); letter-spacing: .02em; white-space: nowrap }
+.choices label::after { content: ""; position: absolute; inset: auto 0 0; height: 1px; background: var(--guide) }
+.choices label:hover { color: var(--ink) }
+.choices label:has(:checked) { color: #fff }
+.choices label:has(:checked)::after { height: 3px; bottom: -1px; background: var(--red); filter: url(#ink-line) }
+.choices label:has(:focus-visible) { outline: 2px solid var(--ink); outline-offset: 3px }
+.choices input { position: absolute; inset: 0; opacity: 0; width: 100%; height: 100%; cursor: pointer }
+#find-package { height: 32px }
+.scroll { max-height: 236px; margin-top: 8px; padding: 2px 6px 2px 0; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--guide) transparent }
+.check { display: flex; align-items: baseline; gap: 1.2ch; padding: 3px 0 }
+.check input { appearance: none; flex: none; align-self: center; width: 11px; height: 11px; border: 1px solid var(--edge) }
+.check input:checked { border-color: var(--plate); background: var(--plate) }
+.check .ink { min-width: 0; margin-left: .3ch; overflow-wrap: anywhere }
+.check .n { margin-left: auto; padding-left: 1ch; color: var(--quieter); white-space: nowrap; font-family: var(--head) }
+.check:hover .ink { color: #fff }
+.check:has(:checked):hover .ink { color: var(--ground) }
+.check:has(:disabled) { color: var(--quieter); cursor: default }
+.check:has(:disabled) input { border-color: var(--rule) }
+.check:has(:disabled) .ink { color: var(--quieter) }
+.check:has(:focus-visible) { outline: 2px solid var(--ink); outline-offset: -1px }
+.check input:focus-visible { outline: none }
+.line { justify-content: space-between }
+.line select { width: 150px }
+
+/* ---- the list ---- */
+#results { scroll-margin-top: var(--bar); padding-top: 10px }
+/* For a moment after a change the list is as high as the window and nothing is below it: a page that was scrolled further down now is at its top. */
+#results.turned { height: calc(100dvh - var(--bar)); overflow: clip }
+.page:has(#results.turned) footer { display: none }
+.found { display: flex; align-items: baseline; gap: 3ch; margin-bottom: 8px }
+#found { font: 500 26px/1.25 var(--head); letter-spacing: .02em; text-transform: uppercase; color: var(--ink) }
+#clear, #more { color: var(--hot) }
+#clear:hover, #more:hover { color: #fff }
+.none { padding: 32px 0; max-width: 52ch }
+.project { display: grid; grid-template-columns: 40px minmax(0, 1fr) 200px; gap: 0 18px; padding: 22px 0; border-top: 1px solid var(--rule) }
+.project:first-child { border-top: 0 }
+.project img { width: 40px; height: 40px; margin-top: 3px; background: var(--panel); filter: grayscale(1) contrast(1.05) }
+.project:hover img { filter: none }
+h3 { font-size: 17px; line-height: 1.4; color: #fff; overflow-wrap: anywhere }
+h3 a:hover { color: var(--hot) }
+.owner { color: var(--quieter) }
+h3 a:hover .owner { color: inherit }
+.about { max-width: 76ch; margin-top: 2px; overflow-wrap: anywhere; text-wrap: pretty }
+.facts, .uses { display: flex; flex-wrap: wrap; margin-top: 6px; color: var(--quiet); font-size: 14px }
+.facts { margin-left: -3ch; clip-path: inset(0 0 0 3ch) }
+.facts > * { position: relative; min-width: 0; margin-left: 3ch; overflow-wrap: anywhere }
+/* Stands left of its word, so that the one at the start of a line is outside and not seen. */
+.facts > *::before { content: "·"; position: absolute; left: -2ch; color: var(--edge) }
+.facts a { color: var(--hot) }
+.facts a:hover { color: #fff }
+.uses { gap: 0 1.6ch }
+.uses button { color: var(--hot) }
+.uses button:hover { color: #fff }
+.uses button[aria-pressed=true]:hover { color: var(--ground) }
+details { margin-top: 6px; color: var(--quiet); font-size: 14px }
+summary { width: fit-content; list-style: none }
+summary::-webkit-details-marker { display: none }
+summary::before { content: ""; display: inline-block; margin-right: 1ch; border: .27em solid transparent; border-left: .42em solid var(--red); border-right: 0 }
+details[open] summary::before { rotate: 90deg }
+summary:hover, details a:hover { color: #fff }
+details ul { padding: 4px 0 4px 2ch; columns: 26ch }
+details a { overflow-wrap: anywhere }
+.numbers { text-align: right; color: var(--quiet); font-size: 14px }
+.numbers strong { color: var(--ink); font-weight: 700; font-size: 17px }
+.hatch { margin-left: 1ch; margin-right: .28em; letter-spacing: -.28em; color: var(--guide); font-weight: 700; font-size: 16px }
+.hatch i { font-style: normal; color: var(--red) }
+#more { margin: 14px 0 40px 58px; height: 40px }
+
+footer { padding-block: 40px 28px; color: var(--quieter); font-size: 13px }
+
+/* ---- the sheet ---- */
+dialog { width: min(420px, 100vw); max-width: none; height: 100dvh; max-height: none; margin: 0 0 0 auto; padding: 0 20px 40px; border: 0; background: var(--panel); color: inherit; overscroll-behavior: contain }
+dialog::backdrop { background: rgb(0 0 0 / .72) }
+.sheet-head { position: sticky; top: 0; z-index: 3; display: flex; justify-content: space-between; align-items: center; height: 70px; margin-bottom: 8px; background: var(--panel) }
+#done { height: 34px; padding: 0 1ch }
+
+/* ---- edges that fade on the side where there is more, and only there ---- */
+@property --more-a { syntax: "<length>"; inherits: false; initial-value: 0px }
+@property --more-b { syntax: "<length>"; inherits: false; initial-value: 0px }
+@keyframes more-a { to { --more-a: 48px } }
+@keyframes more-b { from { --more-b: 48px } }
+@supports (animation-timeline: scroll(self)) {
+  .strip, .scroll, #filters-home { animation: more-a linear both, more-b linear both; animation-timeline: scroll(self); animation-range: 0 48px, calc(100% - 48px) 100%; mask-image: linear-gradient(transparent, #000 var(--more-a), #000 calc(100% - var(--more-b)), transparent) }
+  .strip { animation-timeline: scroll(self inline); mask-image: linear-gradient(90deg, transparent, #000 var(--more-a), #000 calc(100% - var(--more-b)), transparent) }
+}
+
+@media (min-width: 79rem) { .strip { animation: none; mask-image: none } }
+@media (max-width: 60rem) {
+  .columns { display: block }
+  #filters-home { display: none }
+  #open-filters:not(.held) { display: block }
+}
+@media (max-width: 44rem) {
+  :root { --bar: 112px }
+  .bar { flex-wrap: wrap; gap: 0 20px; align-content: flex-end }
+  .search { flex: 1 0 100% }
+  #q { font-size: 16px; height: 42px }
+  .sort { margin-left: auto }
+  .sort > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%) }
+  .project { grid-template-columns: minmax(0, 1fr); padding: 18px 0 }
+  .project img { display: none }
+  .numbers { display: flex; flex-wrap: wrap; gap: 0 2ch; align-items: baseline; margin-top: 6px; text-align: left }
+  .numbers strong { font-size: 14px }
+  .hatch { font-size: 14px }
+  #more { margin-left: 0 }
+}
+@media (max-height: 30rem) { :root { scroll-padding-top: 1rem; --bar: 0px } .bar { position: static; height: auto; padding-top: 12px } }
+@media (pointer: coarse) { .uses button, .facts a, summary { padding-block: 4px } .check { padding-block: 6px } }
+@media (prefers-reduced-motion: no-preference) { a, button, .ink, .name { transition: color .12s } }
+@media (forced-colors: active) {
+  .tube[aria-pressed=true], .choices label:has(:checked), .uses button[aria-pressed=true], .check:has(:checked) .ink { outline: 2px solid Highlight; color: CanvasText }
+  .check input, .stamp { border: 1px solid ButtonText } .check input:checked { background: Highlight; forced-color-adjust: none }
+  .hatch { forced-color-adjust: none }
+}

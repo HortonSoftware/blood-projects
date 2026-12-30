@@ -1,0 +1,110 @@
+//! `blood run start.main`: compiles the page to WebAssembly, writes index.html, and puts both into docs/ beside what is in site/files.
+//! docs/projects.json is the collector's and stays as it is.
+namespace start
+
+priv const TITLE: str = "Projects built with Blood"
+priv const ADDRESS: str = "https://hortonsoftware.github.io/blood-projects/"
+priv const POLICY: str = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; font-src 'self'; connect-src 'self'; img-src 'self' https://github.com https://avatars.githubusercontent.com; base-uri 'none'; form-action 'none'"
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        try { build(std.os.args().contains("--dev"))?; 0u8 } catch {
+            std.sys.IoError { path, .. } => say("cannot read or write $path")
+            std.sys.Nonzero { .. } => say("the page did not compile")
+        }
+    }
+}
+priv fn say(what: str) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln(what)
+    1
+}
+
+priv fn build(dev: bool) needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Stdio } fails { std.sys.IoError, std.sys.Nonzero } {
+    copy("site/files", "docs")?
+    compile(dev)?
+    std.sys.Fs.write("docs/index.html", std.bytes.of_str(page()?))?
+    for f in ["index.html", "page.css", "page.wasm", "js/blood-boot.min.js", "js/blood-net.min.js", "js/blood-canvas2d.min.js"] {
+        let bytes = std.sys.Fs.read("docs/$f")?
+        std.sys.Stdio.eprintln("${bytes.len()} bytes, ${std.compress.gzip.compress_level(bytes, 9).len()} as gzip: docs/$f")
+    }
+}
+
+/// Everything in a folder and the folders in it.
+priv fn copy(from: str, to: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(to)?
+    for e in std.sys.Fs.list(from)? {
+        if e.kind is .Dir { copy("$from/${e.name}", "$to/${e.name}")? } else { let _ = std.sys.Fs.copy_file("$from/${e.name}", "$to/${e.name}")? }
+    }
+}
+
+/// This program runs out of one store of Blood's, so the compiler it starts gets another.
+priv fn compile(dev: bool) needs { std.sys.Fs, std.sys.Process, std.sys.Env } fails { std.sys.IoError, std.sys.Nonzero } {
+    let own = "${std.sys.Env.var("HOME") ?? ""}/.blood/bin/blood"
+    let call = std.sys.command(if std.sys.Fs.exists(own)? { own } else { "blood" })
+    let words: Vec<str> = [
+        "--db", ".cache/db-page", "build", "site.bw_call", "-o", "docs/page.wasm", "--emit", "cdylib", "--target", "wasm32-unknown-unknown"
+    ]
+    if dev { words.push("--dev") } else { words.append_move(["--opt", "z", "--lto", "full"]) }
+    call.args = move words
+    call.stdout = .Inherit
+    call.stderr = .Inherit
+    let _ = std.sys.Process.run(call)?
+}
+
+/// The address of a file of the page. Its contents are in it, so a browser never puts an old file and a new one together.
+priv fn file(name: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let mark = std.hash.blake3(std.sys.Fs.read("docs/$name")?)
+    "$name?${web.hex_encode(mark[0..4])}"
+}
+
+priv fn page() -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let wasm = file("page.wasm")?
+    let head = web.Head {
+        title: TITLE
+        description: "Browse the public GitHub projects that use the Blood programming language. Filter by type, packages used, stars, activity and licence."
+        canonical: ADDRESS
+        icon: "favicon.svg"
+        color_scheme: "dark"
+        theme_color: "#0a0a0a"
+        styles: [file("page.css")?]
+        preload_fonts: ["fonts/openmono-kinky-400.woff2", "fonts/openmono-cond-500.woff2", "fonts/anton.woff2"]
+        more: [
+            web.Head.Tag { kind: "meta", attrs: [("http-equiv", "Content-Security-Policy"), ("content", POLICY)] }
+            web.Head.Tag { kind: "link", attrs: [("rel", "preload"), ("href", "projects.json"), ("as", "fetch"), ("crossorigin", "anonymous")] }
+            web.Head.Tag.meta("og:title", TITLE)
+            web.Head.Tag.meta("og:description", "Browse and filter the public GitHub projects that use the Blood programming language.")
+            web.Head.Tag.meta("og:type", "website")
+            web.Head.Tag.meta("og:url", ADDRESS)
+            web.Head.Tag { kind: "script", attrs: [("type", "module"), ("src", file("js/blood-canvas2d.min.js")?)] }
+            web.Head.Tag { kind: "script", attrs: [("type", "module"), ("src", file("js/blood-boot.min.js")?)] }
+        ]
+    }
+    web.page(head) { v =>
+        inks(mut v)
+        v.link("#results", web.Attrs { class: "skip" }) { v => v.text("Skip to projects") }
+        v.el("noscript") { v => v.p(class: "noscript") { v => v.text("This page needs JavaScript and WebAssembly to list and filter projects.") } }
+        v.mount(site.app(), web.MountOptions { src: wasm, class: "page" })
+    }
+}
+
+/// Filters that make a plain shape look printed by hand: its edge wanders, and the ink has small holes.
+priv fn inks(mut v: web.View<()>) {
+    v.el("svg", web.Attrs { class: "inks", decorative: true }) { v =>
+        ink(mut v, Ink { id: "ink-type", rough: 0.05, far: 1.6, holes: 0.6, solid: 0.76 })
+        ink(mut v, Ink { id: "ink-1", rough: 0.16, far: 2.6, holes: 2.4, solid: 0.12 })
+        ink(mut v, Ink { id: "ink-line", rough: 0.13, far: 2.6, holes: 2.4, solid: 0.1 })
+    }
+}
+/// How fine the edge wanders and how far, in pixels; how much the noise takes away, and how much ink there is without it.
+priv struct Ink { id: str, rough: f64, far: f64, holes: f64, solid: f64 }
+priv fn ink(mut v: web.View<()>, i: Ink) {
+    v.el("filter", web.Attrs { id: i.id }) { v =>
+        for (k, x) in [("x", "-10%"), ("y", "-150%"), ("width", "120%"), ("height", "400%"), ("color-interpolation-filters", "sRGB")] { v.attr(k, x) }
+        part(mut v, "feTurbulence", [("type", "fractalNoise"), ("baseFrequency", "${i.rough}"), ("numOctaves", "2"), ("seed", "7"), ("result", "edge")])
+        part(mut v, "feDisplacementMap", [("in", "SourceGraphic"), ("in2", "edge"), ("scale", "${i.far}"), ("xChannelSelector", "R"), ("yChannelSelector", "G"), ("result", "shape")])
+        part(mut v, "feTurbulence", [("type", "fractalNoise"), ("baseFrequency", "0.55"), ("numOctaves", "2"), ("seed", "3"), ("result", "grain")])
+        part(mut v, "feColorMatrix", [("in", "grain"), ("type", "matrix"), ("values", "0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  ${i.holes} 0 0 0 ${i.solid}"), ("result", "holes")])
+        part(mut v, "feComposite", [("in", "shape"), ("in2", "holes"), ("operator", "in")])
+    }
+}
+priv fn part(mut v: web.View<()>, tag: str, all: [(str, str)]) { v.el(tag) { v => for (k, x) in all { v.attr(k, x) } } }

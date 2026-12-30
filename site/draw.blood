@@ -1,0 +1,150 @@
+//! What the page looks like for a state: head, rack, bar, list. filters.blood and row.blood draw the rest.
+namespace site
+
+pub fn draw(s: State, mut v: web.View<Msg>) {
+    v.header(class: "top") { v =>
+        v.h1 { v => v.text("Projects built with Blood") }
+        v.p(id: "tally") { v =>
+            v.text("An unofficial list of public GitHub projects that use the ")
+            v.link("https://blood-lang.org/") { v => v.text("Blood language") }
+            v.text(".")
+            if s.phase == .Ready { v.text(" ${grouped(s.own)} as of ${long_date(s.data.taken)}.") }
+        }
+    }
+    v.section(class: "rack", label: "Type of project") { v => tubes(s, mut v) }
+    v.main { v =>
+        v.div(class: "bar") { v => bar(s, mut v) }
+        v.div(class: "columns") { v =>
+            v.div(id: "filters-home") { v => if s.sheet == .Away { filters(s, mut v) } }
+            v.section(key: "results", id: "results", class: if s.turned { "turned" } else { "" }, label: "Projects", tab: .Skip) { v => list(s, mut v) }
+        }
+    }
+    v.el("dialog", id: "sheet") { v =>
+        v.attr("aria-labelledby", "sheet-title")
+        v.attr("closedby", "any")
+        v.div(class: "sheet-head") { v =>
+            v.h2(id: "sheet-title") { v => v.text("Filters") }
+            v.el("button", key: "done", id: "done", class: "stamp") { v =>
+                v.attr("type", "button")
+                v.attr("command", "close")
+                v.attr("commandfor", "sheet")
+                v.text("Show ${count_of(s.found.shown.len(), "project")}")
+            }
+        }
+        v.div(id: "filters-away") { v =>
+            if s.sheet != .Away {
+                filters(s, mut v)
+                said(s, mut v)
+            }
+        }
+    }
+    v.footer { v =>
+        v.p { v =>
+            v.text("Unofficial. Line counts and part of the list come from ")
+            v.link("https://github.com/anomalyco/blood-watch") { v => v.text("Blood Watch") }
+            v.text(". ")
+            v.link("https://github.com/HortonSoftware/blood-projects") { v => v.text("Source on GitHub") }
+        }
+    }
+}
+
+/// The picture of the rack, and over each tube a button with its number and its name. "No clear type" stands beside the rack.
+priv fn tubes(s: State, mut v: web.View<Msg>) {
+    v.div(class: "strip") { v =>
+        v.div(id: "kinds", role: "group", label: "Type of project") { v =>
+            v.el("canvas", id: "rack", decorative: true) { v =>
+                v.attr("width", "$RACK_WIDE")
+                v.attr("height", "$RACK_HIGH")
+            }
+            if s.phase != .Ready { return }
+            for i in 0..s.found.kinds.len() {
+                let n = i.to_u8()
+                let loose = i == s.data.kinds.len()
+                let key = "kind-$i"
+                v.el("button", key: key, class: if loose { "tube loose" } else { "tube" }) { v =>
+                    v.attr("type", "button")
+                    v.attr("data-id", kind_id(s.data, i))
+                    v.aria(.Pressed(s.pick.kinds.contains(n)))
+                    v.on_click(.Kind(n))
+                    if !loose { v.on_hover(.Over(n), .Off(n)) }
+                    v.span(class: "words") { v =>
+                        v.el("b") { v => v.text(grouped(s.found.kinds[i].to_u64())) }
+                        v.span(class: "name") { v => v.text(kind_label(s.data, i)) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn bar(s: State, mut v: web.View<Msg>) {
+    v.label(class: "search") { v =>
+        v.span(class: "hidden") { v => v.text("Search projects") }
+        v.el("input", key: "q", id: "q") { v =>
+            v.attr("type", "search")
+            v.attr("placeholder", "Search names, descriptions and topics")
+            v.attr("autocomplete", "off")
+            v.attr("spellcheck", "false")
+            v.attr("enterkeyhint", "search")
+            v.value(s.typed)
+            v.on(web.INPUT) { e => .Some(.Typed(e.value.clone())) }
+        }
+    }
+    v.el("button", key: "open", id: "open-filters", class: if s.sheet == .Away { "" } else { "held" }) { v =>
+        v.attr("type", "button")
+        v.attr("command", "show-modal")
+        v.attr("commandfor", "sheet")
+        v.on_click(.OpenSheet)
+        v.on(web.FOCUS_IN) { _ => .Some(.SheetGone) }
+        v.text("Filters")
+        v.span(id: "active-count") { v => if s.pick.filters() > 0 { v.text(" (${s.pick.filters()})") } }
+    }
+    v.label(class: "sort") { v =>
+        v.span { v => v.text("Sort by") }
+        v.el("select", key: "sort", id: "sort") { v =>
+            for o in SORTS { option(mut v, o.0, o.1) }
+            v.value(SORTS[s.pick.sort.to_u64()].0)
+            v.on(web.CHANGE) { e => .Some(.Sort(e.value.clone())) }
+        }
+    }
+}
+pub fn option(mut v: web.View<Msg>, value: str, text: str) {
+    v.el("option") { v =>
+        v.attr("value", value)
+        v.text(text)
+    }
+}
+
+pub const FAILED: str = "The project list didn't load. Check your connection and reload the page."
+priv const NOTHING: str = "No project matches all of these filters. Remove one, or clear them to start again."
+
+priv fn list(s: State, mut v: web.View<Msg>) {
+    v.div(class: "found") { v =>
+        v.p(id: "found") { v =>
+            v.text(match s.phase { .Loading => "Loading projects", .Failed => FAILED, .Ready => count_of(s.found.shown.len(), "project") })
+        }
+        v.el("button", key: "clear", id: "clear", hidden: !s.pick.any()) { v =>
+            v.attr("type", "button")
+            v.on_click(.Clear)
+            v.text("Clear filters")
+        }
+    }
+    if s.sheet == .Away { said(s, mut v) }
+    v.ul(id: "list") { v =>
+        if s.phase != .Ready { return }
+        if s.found.shown.is_empty() { v.li(class: "none") { v => v.text(NOTHING) } }
+        for at in 0..s.drawn {
+            let i = s.found.shown[at]
+            v.memo(i.to_u64() + 1, look_of(s, i)) { v => row(s, i, mut v) }
+        }
+    }
+    v.el("button", key: "more", id: "more", hidden: s.drawn >= s.found.shown.len()) { v =>
+        v.attr("type", "button")
+        v.on_click(.More)
+        v.text("Show more")
+    }
+}
+/// What a screen reader says after a change. While the sheet is open it stands in there, for the rest of the page is out of reach.
+priv fn said(s: State, mut v: web.View<Msg>) {
+    v.p(id: "status", role: "status", class: "hidden") { v => v.text(if s.phase == .Failed { FAILED } else { s.said.clone() }) }
+}

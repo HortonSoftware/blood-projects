@@ -1,0 +1,135 @@
+//! The list as a visitor uses it, on a list small enough to count by hand.
+namespace site
+
+priv const LIST: str = """
+{"capturedAt":"2026-12-30T20:39:14.418Z","kinds":[["ai","AI and agents"],["web","Web and APIs"],["games","Games and graphics"]],"projects":[
+{"n":"ann/chess","d":"A chess engine","s":900,"c":"2026-11-01","p":"2026-12-30T20:07Z","l":"MIT","t":["board-game"],"h":"https://chess.example","k":["games","ai"],"u":["ui","image"],"v":"0.0.28","w":90,"i":11740,"r":{"t":"v1"},"g":["bob/site"]},
+{"n":"bob/site","d":"Serves \\"pages\\"","s":120,"c":"2026-12-01","p":"2026-12-28T10:00Z","l":"MIT","k":["web"],"u":["ui"],"v":"0.0.27","w":40,"i":900,"x":["ann/chess"]},
+{"n":"cat/Zebra","s":120,"c":"2026-12-02","p":"2026-10-01T10:00Z","h":"javascript:alert(1)"},
+{"n":"dan/chess","d":"A chess engine","s":3,"c":"2026-12-03","p":"2026-12-30T01:00Z","k":["games"],"y":1,"e":"ann/chess","z":1,"w":4,"i":10},
+{"n":"eve/old","s":7,"c":"2026-05-03","p":"2026-05-30T01:00Z","l":"Apache-2.0","k":["ai"],"a":1},
+{"n":"fay/_apes","s":1,"c":"2026-05-03","p":"2026-12-30T00:00Z","k":["games"],"z":1}]}
+"""
+
+priv fn opened(query: str) -> State {
+    let s = State {}
+    let c = web.Cmds.new<Msg>()
+    mounted(mut s, web.Env { now_ms: 1_798_664_400_000, path: "/blood-projects/", query: query.clone() }, mut c)
+    let _ = after(mut s, .Loaded(.Ok(web.Response { body: std.bytes.of_str(LIST) })))
+    s
+}
+priv fn after(mut s: State, move m: Msg) -> web.Cmds<Msg> {
+    let c = web.Cmds.new<Msg>()
+    on(mut s, move m, mut c)
+    c
+}
+priv fn names(s: State) -> str { std.text.join([s.data.bit(s.data.projects[i.to_u64()].name).to_owned() for i in s.found.shown], " ") }
+priv fn html(s: State) -> str { web.render_view<Msg> { v => draw(s, mut v) } }
+
+test "starts without forks, copies, archived projects and those that hardly use Blood" {
+    let s = opened("")
+    assert names(s) == "ann/chess bob/site cat/Zebra"
+    assert s.own == 3
+    assert html(s).contains("3 as of December 30, 2026.")
+}
+
+test "the numbers of a filter leave that filter out" {
+    let s = opened("")
+    let _ = after(mut s, .Kind(2))
+    assert names(s) == "ann/chess"
+    assert s.found.kinds == [1, 1, 1, 1]
+    let _ = after(mut s, .Kind(1))
+    assert names(s) == "ann/chess bob/site"
+    assert s.found.packages == [2, 1]
+}
+
+test "also show says how many each one adds" {
+    let s = opened("")
+    // The fork is under 10% Blood as well: neither of the two brings it back alone.
+    assert s.found.also == [0, 0, 1, 1]
+    let _ = after(mut s, .Also(0))
+    assert s.found.also == [0, 1, 1, 1]
+    let _ = after(mut s, .Also(1))
+    assert names(s) == "ann/chess bob/site cat/Zebra dan/chess"
+    assert s.found.also == [1, 1, 1, 1]
+}
+
+test "updated counts from when the list was made" {
+    let s = opened("?active=1")
+    assert names(s) == "ann/chess"
+    let _ = after(mut s, .Active(2))
+    assert names(s) == "ann/chess bob/site"
+}
+
+test "a search wants all words, in names, descriptions and topics" {
+    let s = opened("?q=BOARD+chess")
+    assert names(s) == "ann/chess" && s.typed == "BOARD chess"
+    let _ = after(mut s, .Typed(" serves  \"PAGES\" "))
+    assert names(s) == "ann/chess"
+    let _ = after(mut s, .Search)
+    assert names(s) == "bob/site"
+}
+
+test "sorts" {
+    let s = opened("?also=copies")
+    for (id, want) in [
+        ("stars", "ann/chess bob/site cat/Zebra fay/_apes"), ("new", "cat/Zebra bob/site ann/chess fay/_apes"), ("updated", "ann/chess fay/_apes bob/site cat/Zebra")
+        ("used", "ann/chess bob/site cat/Zebra fay/_apes"), ("lines", "ann/chess bob/site cat/Zebra fay/_apes"), ("name", "fay/_apes ann/chess bob/site cat/Zebra")
+    ] {
+        let _ = after(mut s, .Sort(id.clone()))
+        assert names(s) == want
+    }
+}
+
+test "the address keeps what is picked, in the order it was picked, and forgets what is unknown" {
+    let s = opened("?kind=nope,games,web&stars=abc&sort=constructor&pkg=%3Cimg%20src=x%3E,image&license=zzz&version=bad&only=site&%&=&q")
+    assert write_address(s.data, s.pick) == "?kind=games,web&pkg=image&only=site"
+    let _ = after(mut s, .Kind(2))
+    let c = after(mut s, .Kind(2))
+    assert web.internal.navigations(c) == [("/blood-projects/?kind=web,games&pkg=image&only=site", true)]
+    let all = "?q=c%2B%2B+%26+%C3%A9&stars=100&active=7&license=none&version=0.0.27&sort=name&kind=other&pkg=ui,image&only=mostly,used&also=forks,archived"
+    assert write_address(s.data, read_address(s.data, all)) == all
+}
+
+test "clear keeps the order and nothing else" {
+    let s = opened("?q=chess&kind=games&stars=10&pkg=ui&license=MIT&only=used&also=forks&sort=new")
+    assert s.pick.filters() == 5
+    let c = after(mut s, .Clear)
+    assert web.internal.navigations(c) == [("/blood-projects/?sort=new", true)]
+    assert s.typed == "" && names(s) == "cat/Zebra bob/site ann/chess"
+    assert html(s).contains("id=\"clear\" hidden")
+}
+
+test "an address that this page wrote itself changes nothing" {
+    let s = opened("?kind=web")
+    assert after(mut s, .Address("/blood-projects/?kind=web")).is_skip_draw()
+    let c = after(mut s, .Address("/blood-projects/"))
+    assert names(s) == "ann/chess bob/site cat/Zebra" && web.internal.navigations(c).is_empty() && !s.turned
+}
+
+test "only addresses of the web become links, and text stays text" {
+    let page = html(opened(""))
+    assert page.contains("href=\"https://chess.example\"") && !page.contains("javascript:")
+    assert page.contains("Serves \"pages\"") || page.contains("Serves &quot;pages&quot;")
+    assert html(opened("?q=zzz")).contains("No project matches all of these filters.")
+}
+
+test "a list that did not come, or only half, says so" {
+    for r in [web.Response { status: 404 }, web.Response { body: std.bytes.of_str("{\"capturedAt\":\"2026") }] {
+        let s = State {}
+        let _ = after(mut s, .Loaded(.Ok(r.clone())))
+        assert s.phase == .Failed && html(s).contains("load. Check your connection")
+    }
+}
+
+test "words for numbers and times" {
+    assert grouped(0) == "0" && grouped(1234567) == "1,234,567"
+    assert [short(n) for n in [999u64, 1000, 11_740, 123_456, 999_960, 4_132_354]] == ["999", "1K", "11.7K", "123.5K", "1M", "4.1M"]
+    let now = minutes("2026-12-30T20:39:14.418Z")
+    assert long_date(now) == "December 30, 2026"
+    for (at, want) in [
+        ("2026-12-30T20:38Z", "1 minute ago"), ("2026-12-30T21:38Z", "this minute"), ("2026-12-30T18:07Z", "3 hours ago"), ("2026-12-29T10:00Z", "yesterday")
+        ("2026-12-01T20:00Z", "29 days ago"), ("2026-10-01T20:00Z", "in Oct 2026"), ("2024-02-29", "in Feb 2024")
+    ] { assert ago(minutes(at), now) == want }
+    assert day_of(days_of(2024, 2, 29)) == (2024, 2, 29)
+}

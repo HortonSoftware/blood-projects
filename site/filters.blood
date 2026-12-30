@@ -1,0 +1,106 @@
+//! The filters, in the column at the left or in the sheet.
+namespace site
+
+pub fn filters(s: State, mut v: web.View<Msg>) {
+    v.div(id: "filters", role: "form", label: "Filters") { v =>
+        if s.phase != .Ready { return }
+        choices(s, mut v, "stars", "Stars", [(x.0.clone(), x.1.clone()) for x in STARS], s.pick.stars) { i => .Stars(i) }
+        choices(s, mut v, "active", "Updated", [(x.0.clone(), x.1.clone()) for x in ACTIVE], s.pick.active) { i => .Active(i) }
+        packages(s, mut v)
+        v.label(class: "line") { v =>
+            v.span { v => v.text("Licence") }
+            v.el("select", key: "license", id: "license") { v =>
+                option(mut v, "", "Any")
+                for l in s.data.licences {
+                    let name = s.data.bit(l.name).to_owned()
+                    option(mut v, name, name)
+                }
+                option(mut v, "none", "None given")
+                v.value(match s.pick.licence { .Any => "", .NoneGiven => "none", .Is(i) => s.data.bit(s.data.licences[i.to_u64()].name).to_owned() })
+                v.on(web.CHANGE) { e => .Some(.Licensed(e.value.clone())) }
+            }
+        }
+        v.label(class: "line") { v =>
+            v.span { v => v.text("Blood version") }
+            v.el("select", key: "version", id: "version") { v =>
+                option(mut v, "", "Any")
+                for i in 0..s.data.versions.len() {
+                    let n = version_text(s.data.versions[i])
+                    option(mut v, n, if i == 0 { n.clone() } else { "$n or newer" })
+                }
+                v.value(if s.pick.version == 0 { "" } else { version_text(s.pick.version) })
+                v.on(web.CHANGE) { e => .Some(.Version(e.value.clone())) }
+            }
+        }
+        checks(s, mut v, "only", "Only show", ONLY, s.found.only, s.pick.only) { i => .Only(i) }
+        checks(s, mut v, "also", "Also show", ALSO, s.found.also, s.pick.also) { i => .Also(i) }
+    }
+}
+
+/// One of four, as tabs. They are radio buttons, so arrow keys go from one to the next.
+priv fn choices(s: State, mut v: web.View<Msg>, id: str, title: str, all: Vec<(str, str)>, picked: u8, send: u8 -> Msg) {
+    v.el("fieldset") { v =>
+        v.el("legend") { v => v.text(title) }
+        v.div(class: "choices", id: id) { v =>
+            for i in 0..all.len() {
+                v.label { v =>
+                    let key = "$id-$i-${s.ticks}"
+                    v.el("input", key: key) { v =>
+                        v.attr("type", "radio")
+                        v.attr("name", id)
+                        v.attr("value", all[i].0)
+                        if i.to_u8() == picked { v.attr("checked", "") }
+                        v.on(web.CHANGE) { _ => .Some(send(i.to_u8())) }
+                    }
+                    v.span { v => v.text(all[i].1) }
+                }
+            }
+        }
+    }
+}
+
+priv fn packages(s: State, mut v: web.View<Msg>) {
+    v.el("fieldset", class: "packages") { v =>
+        v.el("legend") { v => v.text("Uses Blood package") }
+        v.el("input", key: "find-package", id: "find-package", label: "Find a package") { v =>
+            v.attr("type", "search")
+            v.attr("placeholder", "Find a package")
+            v.attr("autocomplete", "off")
+            v.attr("spellcheck", "false")
+            v.value(s.wanted)
+            v.on(web.INPUT) { e => .Some(.Wanted(e.value.clone())) }
+        }
+        v.div(class: "scroll", id: "packages", tab: .Skip) { v =>
+            let wanted = std.text.lower(s.wanted.trim())
+            for i in 0..s.data.packages.len() {
+                let name = s.data.bit(s.data.packages[i].name).to_owned()
+                let on = s.pick.packages.contains(i.to_u16())
+                check(s, mut v, "pkg", name, name, s.found.packages[i], on, !on && !name.contains(wanted), .Package(i.to_u16()))
+            }
+        }
+    }
+}
+
+priv fn checks(s: State, mut v: web.View<Msg>, id: str, title: str, all: [(str, str, u16)], counts: [u32; 4], picked: Vec<u8>, send: u8 -> Msg) {
+    v.el("fieldset") { v =>
+        v.el("legend") { v => v.text(title) }
+        v.div(class: "checks", id: id) { v =>
+            for i in 0..all.len() { check(s, mut v, id, all[i].0, all[i].1, counts[i], picked.contains(i.to_u8()), false, send(i.to_u8())) }
+        }
+    }
+}
+
+/// A thing to tick, and how many projects that would give.
+priv fn check(s: State, mut v: web.View<Msg>, list: str, id: str, text: str, n: u32, on: bool, hidden: bool, move msg: Msg) {
+    v.label(class: "check", hidden: hidden) { v =>
+        v.attr("data-id", id)
+        let key = "$list-$id-${s.ticks}"
+        v.el("input", key: key, disabled: n == 0 && !on) { v =>
+            v.attr("type", "checkbox")
+            if on { v.attr("checked", "") }
+            v.on(web.CHANGE) { _ => .Some(msg.clone()) }
+        }
+        v.span(class: "ink") { v => v.text(text) }
+        v.span(class: "n") { v => v.text(grouped(n.to_u64())) }
+    }
+}

@@ -1,0 +1,136 @@
+//! What a visitor has picked, and the address that says the same.
+namespace site
+
+pub const STARS: [(str, str, u32); 4] = [("0", "Any", 0), ("10", "10+", 10), ("100", "100+", 100), ("1000", "1,000+", 1000)]
+pub const ACTIVE: [(str, str, i64); 4] = [("0", "Any time", 0), ("1", "1 day", 1), ("3", "3 days", 3), ("7", "7 days", 7)]
+pub const ONLY: [(str, str, u16); 4] = [
+    ("mostly", "Mostly Blood code", MOSTLY), ("site", "Has a website", WEBSITE), ("release", "Has a release", RELEASED), ("used", "Used by other projects", USED)
+]
+/// Hidden until asked for: they hardly use Blood, repeat someone else's work, or have stopped.
+pub const ALSO: [(str, str, u16); 4] = [
+    ("forks", "Forks", FORK), ("barely", "Under 10% Blood", BARELY), ("copies", "Copies of other projects", COPY), ("archived", "Archived projects", ARCHIVED)
+]
+pub const HIDDEN: u16 = 240
+pub const SORTS: [(str, str); 6] = [
+    ("stars", "Most stars"), ("new", "Newest"), ("updated", "Recently updated"), ("used", "Most used by others"), ("lines", "Most Blood code"), ("name", "Name")
+]
+
+@derive(Copy, Eq)
+pub enum Licence { Any, NoneGiven, Is(u16) }
+
+/// Numbers are places in the lists above and in `Data`. Lists keep the order in which things were picked.
+@derive(Eq)
+pub struct Pick {
+    pub q: str = ""
+    pub kinds: Vec<u8> = []
+    pub packages: Vec<u16> = []
+    pub stars: u8 = 0
+    pub active: u8 = 0
+    pub licence: Licence = .Any
+    pub version: u32 = 0
+    pub only: Vec<u8> = []
+    pub also: Vec<u8> = []
+    pub sort: u8 = 0
+}
+
+/// How many filters are on, without the search and the types: those can be seen without opening the filters.
+pub fn Pick.filters(p: Pick) -> u64 {
+    let n = p.packages.len() + p.only.len() + p.also.len()
+    for on in [p.stars != 0, p.active != 0, p.licence != .Any, p.version != 0] { if on { n += 1 } }
+    n
+}
+pub fn Pick.any(p: Pick) -> bool { p.filters() > 0 || p.q != "" || !p.kinds.is_empty() }
+
+/// The bits of what is picked from ONLY or ALSO.
+pub fn bits(list: [(str, str, u16)], picked: Vec<u8>) -> u16 {
+    let all: u16 = 0
+    for i in picked { all |= list[i.to_u64()].2 }
+    all
+}
+
+pub fn toggle<T: Copy + Eq + Storable>(mut list: Vec<T>, x: T) {
+    if list.contains(x) { list.retain { y => y != x } } else { list.push(x) }
+}
+
+/// Reads "?q=..&kind=..". A link can be old or made by hand: what is not known here is dropped.
+pub fn read_address(d: Data, query: str) -> Pick {
+    let p = Pick {}
+    let text = if query.starts_with("?") { query[1..].clone() } else { query.clone() }
+    let seen: Vec<str> = []
+    for part in text.split("&") {
+        let cut = part.find("=") ?? part.len()
+        let key = web.percent_decode(part[0..cut], true)
+        let value = if cut < part.len() { web.percent_decode(part[cut + 1..], true) } else { "" }
+        if seen.contains(key) { continue }
+        match key {
+            "q" => { p.q = value.trim() }
+            "stars" => { for i in 0..STARS.len() { if STARS[i].0 == value { p.stars = i.to_u8() } } }
+            "active" => { for i in 0..ACTIVE.len() { if ACTIVE[i].0 == value { p.active = i.to_u8() } } }
+            "sort" => { for i in 0..SORTS.len() { if SORTS[i].0 == value { p.sort = i.to_u8() } } }
+            "license" => { p.licence = licence_of(d, value) }
+            "version" => { p.version = version_in(d, value) }
+            "kind" => { for v in value.split(",") { if kind_of(d, v) is .Some(i) && !p.kinds.contains(i) { p.kinds.push(i) } } }
+            "pkg" => { for v in value.split(",") { if package_of(d, v) is .Some(i) && !p.packages.contains(i) { p.packages.push(i) } } }
+            "only" => { for v in value.split(",") { for i in 0..ONLY.len() { if ONLY[i].0 == v && !p.only.contains(i.to_u8()) { p.only.push(i.to_u8()) } } } }
+            "also" => { for v in value.split(",") { for i in 0..ALSO.len() { if ALSO[i].0 == v && !p.also.contains(i.to_u8()) { p.also.push(i.to_u8()) } } } }
+            _ => ()
+        }
+        seen.push(key)
+    }
+    p
+}
+pub fn licence_of(d: Data, id: str) -> Licence {
+    if id == "none" { return .NoneGiven }
+    for i in 0..d.licences.len() { if d.bit(d.licences[i].name) == id { return .Is(i.to_u16()) } }
+    .Any
+}
+pub fn version_in(d: Data, text: str) -> u32 {
+    for v in d.versions { if version_text(v) == text { return v } }
+    0
+}
+priv fn kind_of(d: Data, id: str) -> Option<u8> {
+    if id == "other" { return .Some(d.kinds.len().to_u8()) }
+    for i in 0..d.kinds.len() { if d.kinds[i].0 == id { return .Some(i.to_u8()) } }
+    .None
+}
+priv fn package_of(d: Data, name: str) -> Option<u16> {
+    for i in 0..d.packages.len() { if d.bit(d.packages[i].name) == name { return .Some(i.to_u16()) } }
+    .None
+}
+pub fn kind_id(d: Data, i: u64) -> str { if i < d.kinds.len() { d.kinds[i].0.clone() } else { "other" } }
+pub fn kind_label(d: Data, i: u64) -> str { if i < d.kinds.len() { d.kinds[i].1.clone() } else { "No clear type" } }
+
+/// The part of the address after the path: empty, or "?" and what is picked.
+pub fn write_address(d: Data, p: Pick) -> str {
+    let out: Vec<str> = []
+    if p.q != "" { out.push("q=${encoded(p.q)}") }
+    if p.stars != 0 { out.push("stars=${STARS[p.stars.to_u64()].0}") }
+    if p.active != 0 { out.push("active=${ACTIVE[p.active.to_u64()].0}") }
+    match p.licence {
+        .Any => ()
+        .NoneGiven => out.push("license=none")
+        .Is(i) => out.push("license=${encoded(d.bit(d.licences[i.to_u64()].name))}")
+    }
+    if p.version != 0 { out.push("version=${version_text(p.version)}") }
+    if p.sort != 0 { out.push("sort=${SORTS[p.sort.to_u64()].0}") }
+    if !p.kinds.is_empty() { out.push("kind=${std.text.join([encoded(kind_id(d, i.to_u64())) for i in p.kinds], ",")}") }
+    if !p.packages.is_empty() { out.push("pkg=${std.text.join([encoded(d.bit(d.packages[i.to_u64()].name)) for i in p.packages], ",")}") }
+    if !p.only.is_empty() { out.push("only=${std.text.join([ONLY[i.to_u64()].0.clone() for i in p.only], ",")}") }
+    if !p.also.is_empty() { out.push("also=${std.text.join([ALSO[i.to_u64()].0.clone() for i in p.also], ",")}") }
+    if out.is_empty() { "" } else { "?${std.text.join(out, "&")}" }
+}
+/// As a form writes it: a space is a plus, and what is not a plain letter or number is %XX.
+priv fn encoded(s: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let hex = "0123456789ABCDEF"
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        let plain = (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '-' || b == '_' || b == '.' || b == '*'
+        if plain { out.push_byte(b) } else if b == ' ' { out.push_byte('+') } else {
+            out.push_byte('%')
+            out.push_byte(hex.byte((b >> 4).to_u64()))
+            out.push_byte(hex.byte((b & 15).to_u64()))
+        }
+    }
+    out.into_str_lossy()
+}

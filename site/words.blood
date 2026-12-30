@@ -1,0 +1,43 @@
+//! Numbers, dates and how long ago something was, as text.
+namespace site
+
+/// 1234567 is "1,234,567".
+pub fn grouped(n: u64) -> str {
+    let plain = "$n"
+    let out = std.bytes.Bytes.new()
+    for i in 0..plain.len() {
+        if i > 0 && (plain.len() - i) % 3 == 0 { out.push_byte(',') }
+        out.push_byte(plain.byte(i))
+    }
+    out.into_str_lossy()
+}
+/// 11,740 is "11.7K", 999,960 is "1M".
+pub fn short(n: u64) -> str {
+    if n < 1000 { return "$n" }
+    let (unit, sign) = if n < 999_950 { (1000u64, "K") } else if n < 999_950_000 { (1_000_000u64, "M") } else { (1_000_000_000u64, "B") }
+    let tenths = (n * 10 + unit / 2) / unit
+    if tenths % 10 == 0 { "${tenths / 10}$sign" } else { "${tenths / 10}.${tenths % 10}$sign" }
+}
+pub fn count_of(n: u64, one: str) -> str { "${grouped(n)} $one${if n == 1 { "" } else { "s" }}" }
+
+priv const MONTHS: [str; 12] = [
+    "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"
+]
+/// "December 30, 2026" for minutes since 1970, as it is in Greenwich.
+pub fn long_date(at: i64) -> str {
+    let (year, month, day) = day_of(at / 1440)
+    "${MONTHS[(month - 1).to_u64()]} $day, $year"
+}
+/// "2 hours ago", or "in Nov 2026" when that is more than two months. Both in minutes since 1970.
+pub fn ago(at: i64, now: i64) -> str {
+    let past = if now > at { now - at } else { 0 }
+    if past < 60 { return if past == 0 { "this minute" } else { back(past, "minute") } }
+    if past < 1440 { return back((past + 30) / 60, "hour") }
+    if past < 1440 * 60 {
+        let days = (past + 720) / 1440
+        return if days == 1 { "yesterday" } else { back(days, "day") }
+    }
+    let (year, month, _) = day_of(at / 1440)
+    "in ${MONTHS[(month - 1).to_u64()][0..3]} $year"
+}
+priv fn back(n: i64, unit: str) -> str { "${count_of(n.to_u64(), unit)} ago" }

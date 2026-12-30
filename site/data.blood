@@ -1,0 +1,262 @@
+//! What docs/projects.json says, kept as one long text and small records that point into it, so that filtering copies nothing.
+namespace site
+
+/// A piece of `Data.text`.
+@derive(Copy)
+pub struct Bit { pub at: u32 = 0, pub len: u32 = 0 }
+
+/// What a project is, as bits. The first four are what "only show" asks for, the next four what is hidden until "also show" asks for it.
+pub const MOSTLY: u16 = 1
+pub const WEBSITE: u16 = 2
+pub const RELEASED: u16 = 4
+pub const USED: u16 = 8
+pub const FORK: u16 = 16
+pub const BARELY: u16 = 32
+pub const COPY: u16 = 64
+pub const ARCHIVED: u16 = 128
+/// It belongs to an organisation; and it is a copy whatever else it is.
+pub const ORG: u16 = 256
+pub const COPIED: u16 = 512
+
+pub struct Project {
+    /// "owner/name", and where the name begins in it.
+    pub name: Bit = Bit {}
+    pub slash: u32 = 0
+    pub about: Bit = Bit {}
+    /// Name, description and topics in small letters: what a search looks through.
+    pub words: Bit = Bit {}
+    pub stars: u32 = 0
+    /// The day it was made, in days since 1970; and the last push, in minutes.
+    pub born: i32 = 0
+    pub pushed: i64 = 0
+    pub licence: Option<u16> = .None
+    /// One bit for each type; `Data.other()` when GitHub says too little.
+    pub kinds: u16 = 0
+    /// Per cent of the code that is Blood, and lines of it.
+    pub share: Option<u8> = .None
+    pub lines: Option<u32> = .None
+    /// The Blood version it asks for: "0.0.23" is 23.
+    pub version: Option<u32> = .None
+    pub traits: u16 = 0
+    pub site: Bit = Bit {}
+    pub release: Bit = Bit {}
+    pub parent: Bit = Bit {}
+    /// Its packages, in `Data.lists`; the projects that use it, and those it builds on, in `Data.links`.
+    pub uses: Bit = Bit {}
+    pub used_by: Bit = Bit {}
+    pub builds_on: Bit = Bit {}
+}
+
+/// A name out of the data and how many projects have it.
+@derive(Copy)
+pub struct Named { pub name: Bit = Bit {}, pub count: u32 = 0 }
+
+pub struct Data {
+    pub text: str = ""
+    pub projects: Vec<Project> = []
+    /// When the list was made, in minutes since 1970.
+    pub taken: i64 = 0
+    /// The ids of the types and what they are called. "other" is not among them.
+    pub kinds: Vec<(str, str)> = []
+    /// Most used first.
+    pub packages: Vec<Named> = []
+    pub licences: Vec<Named> = []
+    /// Newest first.
+    pub versions: Vec<u32> = []
+    pub lists: Vec<u16> = []
+    pub links: Vec<Bit> = []
+}
+
+pub fn Data.bit(d: Data, b: Bit) -> view str from { d } { d.text[b.at.to_u64()..(b.at + b.len).to_u64()] }
+pub fn Data.other(d: Data) -> u16 { (1u32 << d.kinds.len().to_u32()).to_u16() }
+pub fn Data.uses(d: Data, p: Project) -> [u16] from { d } { d.lists[p.uses.at.to_u64()..(p.uses.at + p.uses.len).to_u64()] }
+pub fn Data.linked(d: Data, b: Bit) -> [Bit] from { d } { d.links[b.at.to_u64()..(b.at + b.len).to_u64()] }
+
+/// Names as they come, and the number each one got.
+priv struct Names { at: Map<str, u16>, all: Vec<Named> }
+priv fn Names.number(mut n: Names, mut text: std.bytes.Bytes, name: str) -> u16 {
+    if n.at.get_cloned(name) is .Some(i) {
+        n.all[i.to_u64()].count += 1
+        return i
+    }
+    let i = n.all.len().to_u16()
+    n.all.push(Named { name: keep(mut text, name), count: 1 })
+    n.at.insert(name.clone(), i)
+    i
+}
+priv fn keep(mut text: std.bytes.Bytes, s: str) -> Bit {
+    let b = Bit { at: text.len().to_u32(), len: s.len().to_u32() }
+    text.push_str(s)
+    b
+}
+
+/// The most of one kind of name that fits the numbers used here.
+priv const MOST_NAMES: u64 = 60_000
+
+/// Reads the list. What is not as expected makes the whole list bad: a page that shows half of it would not say so.
+pub fn read(json: [u8]) -> Data fails { std.json.Bad } {
+    let top = std.json.Cursor.new(json)
+    let text = std.bytes.Bytes.with_capacity(json.len())
+    let d = Data {}
+    d.taken = minutes(top.field("capturedAt")?.as_str()?)
+    let kinds = top.field("kinds")?
+    while kinds.next_elem()? is .Some(k) { if d.kinds.len() < 15 { d.kinds.push((k.index(0)?.as_str()?, k.index(1)?.as_str()?)) } }
+    let packages = Names { at: Map.new(), all: [] }
+    let licences = Names { at: Map.new(), all: [] }
+    let projects = top.field("projects")?
+    while projects.next_elem()? is .Some(one) {
+        let c = one
+        let p = Project {}
+        let topics: Vec<str> = []
+        while c.next_field()? is .Some(f) { d.take(mut p, f, mut text, mut packages, mut licences, mut topics)? }
+        if p.kinds == 0 { p.kinds = d.other() }
+        d.finish(mut p, mut text, topics)
+        d.projects.push(p)
+    }
+    d.text = text.into_str_lossy()
+    d.sort_packages(packages.all)
+    let order = [i.to_u32() for i in 0..licences.all.len()]
+    order.sort_by_key { i => u32.MAX - licences.all[i.to_u64()].count }
+    let place: Vec<u16> = Vec.filled(order.len(), 0)
+    for at in 0..order.len() { place[order[at].to_u64()] = at.to_u16() }
+    d.licences = [licences.all[i.to_u64()] for i in order]
+    for i in 0..d.projects.len() { if d.projects[i].licence is .Some(l) { d.projects[i].licence = .Some(place[l.to_u64()]) } }
+    d.versions.sort_by_key { v => u32.MAX - v }
+    d
+}
+
+/// One field of a project.
+priv fn Data.take(
+    mut d: Data, mut p: Project, f: std.json.Field, mut text: std.bytes.Bytes, mut packages: Names, mut licences: Names, mut topics: Vec<str>
+) fails { std.json.Bad } {
+    if f.key_raw.len() != 1 { return }
+    let v = f.value
+    match f.key_raw[0] {
+        'n' => {
+            let name = v.as_str()?
+            p.name = keep(mut text, name)
+            p.slash = ((name.find("/") ?? 0) + 1).to_u32()
+        }
+        'd' => { p.about = keep(mut text, v.as_str()?) }
+        's' => { p.stars = v.as_u64()?.to_u32() }
+        'c' => { p.born = (minutes(v.as_str()?) / 1440).to_i32() }
+        'p' => { p.pushed = minutes(v.as_str()?) }
+        'l' => { p.licence = .Some(licences.number(mut text, v.as_str()?)) }
+        't' => { while v.next_elem()? is .Some(t) { topics.push(t.as_str()?) } }
+        'h' => {
+            // GitHub lets people write anything there: only an address of the web becomes a link.
+            let at = v.as_str()?
+            p.traits |= WEBSITE
+            if at.starts_with("https://") || at.starts_with("http://") { p.site = keep(mut text, at) }
+        }
+        'k' => {
+            while v.next_elem()? is .Some(k) {
+                let id = k.as_str()?
+                for i in 0..d.kinds.len() { if d.kinds[i].0 == id { p.kinds |= (1u32 << i.to_u32()).to_u16() } }
+            }
+        }
+        'u' => {
+            let at = d.lists.len().to_u32()
+            while v.next_elem()? is .Some(u) { if packages.all.len() < MOST_NAMES { d.lists.push(packages.number(mut text, u.as_str()?)) } }
+            p.uses = Bit { at, len: d.lists.len().to_u32() - at }
+        }
+        'v' => {
+            let n = version_of(v.as_str()?)
+            p.version = .Some(n)
+            if !d.versions.contains(n) { d.versions.push(n) }
+        }
+        'w' => { p.share = .Some(v.as_u64()?.to_u8()) }
+        'i' => { p.lines = .Some(v.as_u64()?.to_u32()) }
+        'r' => {
+            p.traits |= RELEASED
+            if v.opt_str("t")? is .Some(tag) { p.release = keep(mut text, tag) }
+        }
+        'o' => { if v.as_u64()? != 0 { p.traits |= ORG } }
+        'y' => { if v.as_u64()? != 0 { p.traits |= FORK } }
+        'z' => { if v.as_u64()? != 0 { p.traits |= COPIED } }
+        'a' => { if v.as_u64()? != 0 { p.traits |= ARCHIVED } }
+        'e' => { p.parent = keep(mut text, v.as_str()?) }
+        'g' => {
+            p.traits |= USED
+            p.used_by = d.names_in(v, mut text)?
+        }
+        'x' => { p.builds_on = d.names_in(v, mut text)? }
+        _ => ()
+    }
+}
+priv fn Data.names_in(mut d: Data, list: std.json.Cursor, mut text: std.bytes.Bytes) -> Bit fails { std.json.Bad } {
+    let at = d.links.len().to_u32()
+    let c = list
+    while c.next_elem()? is .Some(n) { d.links.push(keep(mut text, n.as_str()?)) }
+    Bit { at, len: d.links.len().to_u32() - at }
+}
+
+/// What follows from the fields together.
+priv fn Data.finish(d: Data, mut p: Project, mut text: std.bytes.Bytes, topics: Vec<str>) {
+    if p.share is .Some(w) {
+        if w >= 50 { p.traits |= MOSTLY }
+        if w < 10 { p.traits |= BARELY }
+    }
+    if p.traits & COPIED != 0 && p.traits & FORK == 0 { p.traits |= COPY }
+    let _ = d
+    let name = piece(text, p.name)
+    let about = piece(text, p.about)
+    p.words = keep(mut text, std.text.lower("$name $about ${std.text.join(topics, " ")}"))
+}
+priv fn piece(text: std.bytes.Bytes, b: Bit) -> str { std.text.from_utf8_lossy(text.view_of()[b.at.to_u64()..(b.at + b.len).to_u64()]) }
+
+/// The packages by how many projects use them, then by name; the lists of the projects are told the new numbers.
+priv fn Data.sort_packages(mut d: Data, all: Vec<Named>) {
+    let order = [i.to_u32() for i in 0..all.len()]
+    let text = std.mem.take(mut d.text)
+    order.sort_by_key { i =>
+        let b = all[i.to_u64()].name
+        text[b.at.to_u64()..(b.at + b.len).to_u64()].clone()
+    }
+    order.sort_by_key { i => u32.MAX - all[i.to_u64()].count }
+    d.text = move text
+    let place: Vec<u16> = Vec.filled(order.len(), 0)
+    for at in 0..order.len() { place[order[at].to_u64()] = at.to_u16() }
+    for i in 0..d.lists.len() { d.lists[i] = place[d.lists[i].to_u64()] }
+    d.packages = [all[i.to_u64()] for i in order]
+}
+
+/// "0.0.23" as a number that can be compared.
+pub fn version_of(s: str) -> u32 {
+    let n: u64 = 0
+    for part in s.split(".") { n = n * 1000 + (std.text.parse_u64(part) ?? 0) }
+    if n > 4_000_000_000 { 0 } else { n.to_u32() }
+}
+pub fn version_text(v: u32) -> str { "${v / 1_000_000}.${v / 1000 % 1000}.${v % 1000}" }
+
+/// The whole number in `len` letters of `s` from `at` on.
+priv fn number_in(s: str, at: u64, len: u64) -> i64 {
+    let v: i64 = 0
+    for i in at..(at + len) { if i < s.len() { v = v * 10 + (s.byte(i).to_i64() - 48) } }
+    v
+}
+
+/// Minutes since 1970 of "2026-12-30", "2026-12-30T20:07Z" or "2026-12-30T20:39:14.418Z".
+pub fn minutes(s: str) -> i64 {
+    if s.len() < 10 { return 0 }
+    let days = days_of(number_in(s, 0, 4), number_in(s, 5, 2), number_in(s, 8, 2))
+    if s.len() < 16 { days * 1440 } else { days * 1440 + number_in(s, 11, 2) * 60 + number_in(s, 14, 2) }
+}
+/// Days since 1970 of a day in the calendar, and back.
+pub fn days_of(year: i64, month: i64, day: i64) -> i64 {
+    let y = if month <= 2 { year - 1 } else { year }
+    let era = y / 400
+    let of_era = y - era * 400
+    let of_year = (153 * (if month > 2 { month - 3 } else { month + 9 }) + 2) / 5 + day - 1
+    era * 146_097 + of_era * 365 + of_era / 4 - of_era / 100 + of_year - 719_468
+}
+pub fn day_of(days: i64) -> (i64, i64, i64) {
+    let z = days + 719_468
+    let era = z / 146_097
+    let of_era = z - era * 146_097
+    let year = (of_era - of_era / 1460 + of_era / 36_524 - of_era / 146_096) / 365
+    let of_year = of_era - (365 * year + year / 4 - year / 100)
+    let m = (5 * of_year + 2) / 153
+    let month = if m < 10 { m + 3 } else { m - 9 }
+    (year + era * 400 + (if month <= 2 { 1 } else { 0 }), month, of_year - (153 * m + 2) / 5 + 1)
+}
