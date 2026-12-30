@@ -1,0 +1,125 @@
+/// The links that are facts: who uses whom, who has the same owner, who uses the same uncommon packages.
+namespace graph
+
+@derive(Copy)
+priv struct Arrow {
+    from: u64
+    to: u64
+}
+
+/// Where each name stands in the list, in small letters.
+priv fn places(projects: [Project]) -> Map<str, u64> {
+    let out: Map<str, u64> = Map.new()
+    for i in 0..projects.len() { out.insert(std.text.ascii_lower_str(projects[i].name), i) }
+    out
+}
+
+/// Each project to the listed ones it uses, and each fork to its parent. Forks and copies use what the original uses, so that isn't said again.
+priv fn find_uses(projects: [Project], at: Map<str, u64>) -> Vec<Arrow> {
+    let out: Vec<Arrow> = []
+    for i in 0..projects.len() {
+        let p = projects[i]
+        if !p.follows {
+            for c in p.community {
+                if at.lookup(std.text.ascii_lower_str(c)) is .Some(to) && to != i { out.push(Arrow { from: i, to }) }
+            }
+        }
+        if at.lookup(std.text.ascii_lower_str(p.parent)) is .Some(to) && to != i { out.push(Arrow { from: i, to }) }
+    }
+    out
+}
+
+/// Joins the projects of each owner with as little line as possible, so an owner of a hundred doesn't cover the map.
+priv fn find_owners(projects: [Project], x: [f64], y: [f64]) -> Vec<Arrow> {
+    let by: Map<str, Vec<u64>> = Map.new()
+    for i in 0..projects.len() {
+        if !projects[i].follows { by.push_entry(std.text.ascii_lower_str(owner_of(projects[i].name)), i) }
+    }
+    let out: Vec<Arrow> = []
+    for mine in by.values_view() {
+        if mine.len() < 2 { continue }
+        // Prim's method: always the shortest line to one that isn't joined yet.
+        let joined = Vec.filled<bool>(mine.len(), false)
+        let near = Vec.filled<u64>(mine.len(), 0)
+        let far: Vec<f64> = [std.f64.hypot(x[i] - x[mine[0]], y[i] - y[mine[0]]) for i in mine]
+        joined[0] = true
+        for step in 1..mine.len() {
+            let next: u64 = 0
+            let best = 1e300
+            for k in 0..mine.len() {
+                if !joined[k] && far[k] < best {
+                    best = far[k]
+                    next = k
+                }
+            }
+            joined[next] = true
+            out.push(Arrow { from: std.num.min(mine[next], mine[near[next]]), to: std.num.max(mine[next], mine[near[next]]) })
+            for k in 0..mine.len() {
+                let d = std.f64.hypot(x[mine[k]] - x[mine[next]], y[mine[k]] - y[mine[next]])
+                if !joined[k] && d < far[k] {
+                    far[k] = d
+                    near[k] = next
+                }
+            }
+        }
+    }
+    out.sort_by { a, b => match a.from.cmp(b.from) { .Equal => a.to.cmp(b.to), o => o } }
+    out
+}
+
+/// A package that more projects use than this is no sign of anything.
+priv const PLAIN_PACKAGE: u64 = 300
+/// How much two projects must share: about two rare packages, or four that are less so.
+priv const ENOUGH: f64 = 9.0
+
+/// Pairs that use at least two of the same uncommon packages, the closest three for each project.
+priv fn find_packages(projects: [Project], owner: [u64]) -> Vec<Pair> {
+    let users: Map<str, Vec<u64>> = Map.new()
+    for i in 0..projects.len() {
+        if projects[i].follows { continue }
+        for u in projects[i].packages { users.push_entry(u.clone(), i) }
+        for c in projects[i].community { users.push_entry(std.text.ascii_lower_str(c), i) }
+    }
+    let n = std.num.max(2, projects.len()).to_f64()
+    let sum = Vec.filled<f64>(projects.len(), 0.0)
+    let shared = Vec.filled<u64>(projects.len(), 0)
+    let wanted: Vec<Pair> = []
+    for i in 0..projects.len() {
+        if projects[i].follows { continue }
+        let near: Vec<u64> = []
+        let all: Vec<str> = projects[i].packages.clone()
+        for c in projects[i].community { all.push(std.text.ascii_lower_str(c)) }
+        for u in all {
+            let .Some(who) = users.get_view(u) else { continue }
+            if who.len() > PLAIN_PACKAGE { continue }
+            let rare = std.f64.ln(n / who.len().to_f64())
+            for j in who {
+                if j == i { continue }
+                if shared[j] == 0 { near.push(j) }
+                shared[j] += 1
+                sum[j] += rare
+            }
+        }
+        let best: Vec<Pair> = []
+        for j in near {
+            // One owner's projects share packages out of habit.
+            if shared[j] >= 2 && sum[j] >= ENOUGH && owner[i] != owner[j] { best.push(Pair { a: std.num.min(i, j), b: std.num.max(i, j), strength: sum[j] }) }
+            sum[j] = 0.0
+            shared[j] = 0
+        }
+        best.sort_by { p, q => stronger(p, q) }
+        for k in 0..std.num.min(3, best.len()) { wanted.push(best[k]) }
+    }
+    wanted.sort_by { p, q => stronger(p, q) }
+    let count = Vec.filled<u64>(projects.len(), 0)
+    let seen: Set<u64> = Set.new()
+    let out: Vec<Pair> = []
+    for p in wanted {
+        if count[p.a] >= 3 || count[p.b] >= 3 || !seen.insert(p.a * 1000000 + p.b) { continue }
+        count[p.a] += 1
+        count[p.b] += 1
+        out.push(p)
+    }
+    out.sort_by { p, q => match p.a.cmp(q.a) { .Equal => p.b.cmp(q.b), o => o } }
+    out
+}

@@ -120,19 +120,36 @@ test "a list with holes, or one that shrank, is not written" {
     assert is_worse(2, 100, 100, 100)
     assert !is_worse(0, 100, 90, 100)
     assert is_worse(0, 100, 89, 100)
-    let files = Files { raw: "raw.json", site: "site.json" }
+    let files = Files { raw: "raw.json", site: "site.json", map: "map.json" }
     provide { std.sys.MemFs, std.sys.Stdio.Null } {
         let raw = a_raw([a_repo("a/b")])
         write_file(files.raw, std.json.encode(raw))?
         write_site(files, BuildOptions { report: true, force: false, only: false })?
         let good = std.sys.Fs.read_text(files.site)?
+        let map = std.sys.Fs.read_text(files.map)?
         raw.repos = [a_repo("a/c")]
         raw.missed = ["a/c app/package.blood"]
         write_file(files.raw, std.json.encode(raw))?
         assert (try write_site(files, BuildOptions { report: false, force: false, only: false })) is .Err(_)
         assert std.sys.Fs.read_text(files.site)? == good
+        assert std.sys.Fs.read_text(files.map)? == map
         write_site(files, BuildOptions { report: false, force: true, only: false })?
         assert std.sys.Fs.read_text(files.site)? != good
+    }
+}
+
+test "the map goes with the list, and one of another list is not carried on" {
+    let files = Files { raw: "raw.json", site: "site.json", map: "map.json" }
+    provide { std.sys.MemFs, std.sys.Stdio.Null } {
+        let site = build(a_raw([a_repo("a/b"), a_repo("a/c")]))?.site
+        assert map_before(files.map, .Some(site.clone()))? is .None
+        write_map(files.map, site, .None)?
+        let map: graph.Drawing = read_json(files.map)?
+        assert map.captured_at == site.captured_at && map.x.len() == 2 && map.r == [-1, -1]
+        assert map_before(files.map, .Some(site.clone()))? is .Some(_)
+        assert map_before(files.map, .None)? is .None
+        site.captured_at = "another day"
+        assert map_before(files.map, .Some(site))? is .None
     }
 }
 

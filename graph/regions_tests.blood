@@ -1,0 +1,69 @@
+namespace graph
+
+/// Groups of `size` where all know each other, with one thin link from each group to the next.
+priv fn a_net(groups: u64, size: u64) -> Net {
+    let net = Net.new(groups * size)
+    for g in 0..groups {
+        for a in 0..size {
+            for b in (a + 1)..size { net.join(g * size + a, g * size + b, 1.0) }
+        }
+        if g > 0 { net.join(g * size - 1, g * size, 0.1) }
+    }
+    net
+}
+
+test "finds the groups of a net" {
+    let of = communities(a_net(5, 8), 1.0)
+    assert renumber(mut of) == 5
+    for i in 0u64..40 { assert of[i] == of[i / 8 * 8] }
+}
+
+test "groups that are too small go to where their links are" {
+    let net = a_net(2, 10)
+    let of: Vec<u64> = [if i < 10 { 0 } else if i < 18 { 1 } else { 2 } for i in 0u64..20]
+    assert dissolve_small(net, mut of, 5) == 2
+    assert of[18] == of[17] && of[19] == of[17] && of[0] != of[17]
+}
+
+test "nothing is so close that a group gets too big" {
+    let kin: Vec<Vec<f64>> = [[0.0, 9.0, 9.0], [9.0, 0.0, 9.0], [9.0, 9.0, 0.0]]
+    let joined = gather(kin, [10, 10, 10], Enough { most: 1, limit: 20 })
+    assert joined[0] == joined[1] || joined[1] == joined[2] || joined[0] == joined[2]
+    assert !(joined[0] == joined[1] && joined[1] == joined[2])
+}
+
+priv fn apart(a: Spot, b: Spot) -> f64 { std.f64.hypot(a.x - b.x, a.y - b.y) }
+
+test "dots of a region stay closer to it than to another" {
+    let net = a_net(2, 20)
+    let of: Vec<u64> = [i / 20 for i in 0u64..40]
+    let r: Vec<f64> = [45.0, 45.0]
+    let islands = place_islands(r, [0, 1], [[0.0, 1.0], [1.0, 0.0]])
+    let spots = relax(net, of, [0, 1], islands, r)
+    for i in 0u64..40 {
+        assert apart(spots[i], islands[of[i]]) < apart(spots[i], islands[1 - of[i]])
+        for j in 0..i { assert apart(spots[i], spots[j]) > 3.0 }
+    }
+}
+
+test "an opening is two busy regions that speak alike without links" {
+    // Six subjects; the first two share words, the others share none.
+    let world: Vec<Project> = []
+    for g in 0u64..6 {
+        for k in 0u64..40 {
+            let words = match g { 0 => "chess with neural network on laptop hardware", 1 => "speech with neural network on laptop hardware", 2 => "invoice printer for tax offices", 3 => "weather radar over mountains", 4 => "recipe scaler for bakeries", _ => "bird songs by season" }
+            world.push(a_project("o$g-$k/p$g-$k", words, []))
+        }
+    }
+    let lex = read_terms(world)
+    let by = said_by(lex, world)
+    weigh(mut lex, by)
+    let regions: Vec<Region> = [Region { name: "r$g", x: 0, y: 0, n: 40, words: [], level: 0 } for g in 0u64..6]
+    let pairs: Vec<Pair> = []
+    for g in 0u64..6 {
+        for k in 0u64..39 { pairs.push(Pair { a: g * 40 + k, b: g * 40 + k + 1, strength: 0.5, loose: false }) }
+    }
+    let gaps = find_gaps(lex, regions, [i / 40 for i in 0u64..240], pairs)
+    assert [(o.a, o.b, o.have) for o in gaps] == [(0, 1, 0)]
+    assert !gaps[0].near.is_empty()
+}

@@ -1,0 +1,2 @@
+/// The map of the projects: which are about the same thing, the regions they form, and where each one lies.
+Package { name: "graph", src: ".", caps: [], test_caps: [] }

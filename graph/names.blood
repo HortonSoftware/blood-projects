@@ -1,0 +1,194 @@
+/// Names for the regions, from the words that set each one apart.
+namespace graph
+
+/// Terms that read better in other words when they stand for a whole region.
+priv const NICE: str = """
+mcp=mcp servers;tui=terminal interfaces;cli=command line tools;gui=graphical interfaces;coding-agent=coding agents;ai-agent=ai agents;agent=ai agents;llm=language models;vm=virtual machines;osdev=operating systems
+http-framework=web frameworks;http-server=web servers;web-game=browser games;game=games;game-engine=game engines;game-development=game making;system-monitor=system monitors;menu-bar=menu bar apps;text-editor=text editors
+programming-language=programming languages;compiler=compilers;database=databases;container=containers;emulator=emulators;screen-recorder=screen recording;screenshot=screenshots;web-browser=web browsers;clipboard=clipboards;launcher=launchers
+window-manager=window managers;design-system=design systems;ui-component=interface parts;component=interface parts;music=music;speech-to-text=speech to text;text-to-speech=text to speech;agent-skill=agent skills;skill=agent skills
+language-server=language servers;package-manager=package managers;video-editor=video editing;image-editor=image editing;note=notes;git=git;kernel=kernels;physics=physics;tokenizer=tokenizers;inference=model inference;static-site-generator=static sites
+machine-learning=machine learning;data-structure=data structures;algorithm=algorithms;benchmark=benchmarks;linter=linters;parser=parsers;bot=bots;wallet=wallets;trading=trading;blockchain=blockchains;proxy=proxies;python-library=python libraries
+file-manager=file managers;terminal=terminals;keyboard=keyboards;theme=themes;api=apis;http-client=http clients;http=http;test=testing;portfolio=portfolios;website=websites;binding=bindings;sdk=sdks;esp32-s3=microcontrollers;esp32=microcontrollers;full-text-search=full text search;t3-code=t3 code;trackpad=trackpads;email=email;calendar=calendars
+ui-framework=ui frameworks;pull-request=pull requests;github-action=github actions;terminal-emulator=terminal emulators;terminal-multiplexer=terminal multiplexers;multiplexer=terminal multiplexers;hardware-monitor=hardware monitors;resource-monitor=system monitors
+music-player=music players;media-player=media players;task-manager=task managers;file-explorer=file explorers;tiling-window-manager=tiling window managers;qr-code=qr codes;policy-engine=policy engines;pdf-reader=pdf readers;ebook=ebooks;design-tool=design tools
+scripting-language=scripting languages;javascript-engine=javascript engines;neural-network=neural networks;secret=secrets;simulator=simulators;icon=icons;font=fonts;desktop-pet=desktop pets;tensor=tensors;interpreter=interpreters;crawler=crawlers;image-viewer=image viewers
+cloudflare-worker=cloudflare workers;android-app=android apps;ai-assistant=ai assistants;reverse-proxy=reverse proxies;microvm=micro vms;elf=elf binaries;mod=mods;awesome=awesome lists;3d=3d graphics;2d=2d graphics;json=json;image=images;eda=chip design;3d-engine=3d engines
+bpe=tokenizers;pcap=packet capture;dsp=sound processing;synthesizer=synthesizers;tower-defense=tower defense;physics-engine=physics engines;git-worktree=git worktrees;worktree=git worktrees;macos-menu=menu bar apps;clipboard-manager=clipboards;clipboard-history=clipboards
+full-stack=full stack web;ethereum=ethereum;gis=maps and geodata;geospatial=maps and geodata;visualization=charts;chart=charts;validator=validators;parser-generator=parsers;spreadsheet=spreadsheets;component-library=interface parts;cron=scheduled jobs;scheduler=schedulers
+durable-execution=durable workflows;durable-workflow=durable workflows;workflow-engine=durable workflows;workflow=workflows;disk-space=disk space;disk-usage=disk space;osint=osint;tree-sitter=syntax trees;code-search=code search;datetime=dates and times;video=video;mac-awake=keep awake apps;node-module=node modules;native-ui=native ui;text-processing=text processing;api-framework=web frameworks;media-foundation=windows media;ui=interface parts;motion-graphic=motion graphics;graphic=graphics;database-client=database clients;flight-recorder=flight recorders;iso-20022=payments;payment=payments;api-key=api keys;distributed-system=distributed systems;api-client=api clients;dockerfile=containers;vault=obsidian notes;obsidian=obsidian notes
+formal-verification=formal verification;game-boy=emulators;icalendar=calendars;design-tokens=design systems
+"""
+
+/// True of projects everywhere, so no region is named after them.
+priv const NO_NAME: str = """
+macos linux windows window unix encoding anthropic openai skill apple silicon apple-silicon cross-platform local offline local-first self-hosted performance zero-unsafe zero-dependency open-source server client desktop mobile web app web-app native-app macos-app desktop-app windows-app mac-app
+developer-tool dev-tool productivity interactive control machine computer screen data text model runtime interface output input typed bound object value key account message request response content usage shared share public private privacy
+webassembly wasm rust python typescript javascript node go c c++ java swift browser windows-11 windows-10 win32 macos-arm64 step point space event task process action page site command deterministic concurrent async parallel ai original quality production
+auto automatic static dynamic visual virtual report rule device host session protocol format generator manager viewer editor reader builder runner tracker explorer recorder monitor player map view index tree table log history tab panel bar menu button card feed board layer block draw drawn drawing drawing
+hosted coding scratch from-scratch generation management compiled ti drop write-up day rebuilt reimplementation artificial-intelligence ai-tool generative-ai system-programming systems-programming tokio pi self pulse import edit play support drive move fetch node-api process-tree template-engine file-format workflow scientific-computing good-first-issue pip onnx-runtime onnx tui-app identical-output resource-monitor
+"""
+
+pub struct Tongue {
+    nice: Map<str, str>
+    never: Set<str>
+}
+
+pub fn Tongue.new() -> Tongue {
+    let nice: Map<str, str> = Map.new()
+    for line in NICE.lines() {
+        for pair in line.split(";") {
+            let halves = pair.split("=")
+            if halves.len() == 2 { nice.insert(halves[0].clone(), halves[1].clone()) }
+        }
+    }
+    let never: Set<str> = Set.new()
+    for w in pieces(NO_NAME) { let _ = never.insert(w.clone()) }
+    Tongue { nice, never }
+}
+
+pub fn Tongue.say(t: Tongue, term: str) -> str { t.nice.lookup(term) ?? term.replace("-", " ") }
+
+/// A term and how well it speaks for a region.
+@derive(Copy)
+priv struct Claim {
+    term: u64
+    /// The share of the region that says it.
+    share: f64
+    score: f64
+}
+
+/// For each group, the terms that most of it says and few others do. What one owner has many of counts less each time.
+priv fn claims_of(lex: Lexicon, of: [u64], count: u64, tongue: Tongue) -> Vec<Vec<Claim>> {
+    let inside: Vec<Map<u64, f64>> = [Map.new() for i in 0..count]
+    let total = Vec.filled<f64>(count, 0.0)
+    let everywhere = Vec.filled<f64>(lex.terms.len(), 0.0)
+    let by_owner: Map<u64, u64> = Map.new()
+    for i in 0..of.len() {
+        if of[i] == NONE { continue }
+        let key = of[i] * 1000000 + lex.owner[i]
+        by_owner.insert(key, (by_owner.lookup(key) ?? 0) + 1)
+    }
+    let all = 0.0
+    for i in 0..of.len() {
+        let c = of[i]
+        if c == NONE { continue }
+        let mine = (by_owner.lookup(c * 1000000 + lex.owner[i]) ?? 1).to_f64()
+        let vote = std.f64.min(1.0, (4.0 / mine).sqrt())
+        total[c] += vote
+        all += vote
+        for h in lex.hits[i] {
+            let say = vote * (if h.name_only { 0.4 } else { std.f64.min(1.0, 0.5 + lex.terms[h.term].weight) })
+            inside[c].insert(h.term, (inside[c].lookup(h.term) ?? 0.0) + say)
+            everywhere[h.term] += say
+        }
+    }
+    let out: Vec<Vec<Claim>> = []
+    for c in 0..count {
+        let claims: Vec<Claim> = []
+        for t in inside[c].keys_view() {
+            let term = lex.terms[t]
+            let here = inside[c].lookup(t) ?? 0.0
+            if term.is_package || here < 2.0 || (term.owners < 2 && here < total[c] * 0.25) || tongue.never.contains(term.text) { continue }
+            let share = here / std.f64.max(total[c], 1.0)
+            let lift = share / std.f64.max(everywhere[t] / std.f64.max(all, 1.0), 1e-9)
+            if lift <= 1.5 { continue }
+            let subject = if term.is_subject { 1.0 } else if term.text.contains("-") { 0.8 } else { 0.45 }
+            let score = share * std.f64.ln(lift) * subject * (if term.weak { 0.8 } else { 1.0 }) * (if term.text.contains("-") { 1.25 } else { 1.0 })
+            claims.push(Claim { term: t, share, score })
+        }
+        claims.sort_by { a, b => if a.score > b.score { .Less } else if a.score < b.score { .Greater } else { a.term.cmp(b.term) } }
+        out.push(claims)
+    }
+    out
+}
+
+/// The words of a region for the page, without saying one thing twice.
+priv fn words_for(lex: Lexicon, claims: [Claim], tongue: Tongue) -> Vec<str> {
+    let out: Vec<str> = []
+    let taken: Vec<str> = []
+    for c in claims {
+        if out.len() == 6 { break }
+        let text = lex.terms[c.term].text
+        if says_again(taken, text) { continue }
+        taken.push(text.clone())
+        out.push(text.replace("-", " "))
+    }
+    out
+}
+
+priv fn says_again(taken: [str], text: str) -> bool {
+    for t in taken {
+        if overlap(t, text) || t.starts_with(text) || text.starts_with(t) { return true }
+    }
+    false
+}
+
+/// A name nobody has yet: the best term, and a second one when fewer than `alone` of the region say the first. The second is the one that
+/// speaks best for those that don't say the first.
+priv fn name_for(lex: Lexicon, claims: [Claim], members: [u64], tongue: Tongue, used: Set<str>, avoid: str, alone: f64) -> str {
+    if claims.is_empty() { return numbered("mixed", used) }
+    let k: u64 = 0
+    // What another region is called already may be passed over for the next best, if that says nearly as much.
+    while k + 1 < claims.len() {
+        let said = tongue.say(lex.terms[claims[k].term].text)
+        if said != avoid && !used.contains(said) || claims[k + 1].score <= claims[0].score * 0.5 { break }
+        k += 1
+    }
+    let best = claims[k]
+    let first = tongue.say(lex.terms[best.term].text)
+    let said = say_so(lex, members, best.term)
+    let all = members.len().to_f64()
+    if !used.contains(first) && first != avoid && count_true(said).to_f64() >= alone * all { return first }
+    let most = 0.0
+    let name = first.clone()
+    for c in claims {
+        if c.score < best.score * 0.35 || c.term == best.term || says_again([lex.terms[best.term].text.clone()], lex.terms[c.term].text) { continue }
+        let second = tongue.say(lex.terms[c.term].text)
+        if second == first || first.contains(" and ") || second.contains(" and ") || second.starts_with("$first ") || first.starts_with("$second ") { continue }
+        let both = "$first and $second"
+        if both.len() > 34 || used.contains(both) { continue }
+        let also = say_so(lex, members, c.term)
+        let more: f64 = 0.0
+        for m in 0..members.len() { if also[m] && !said[m] { more += 1.0 } }
+        let worth = c.score * more / std.f64.max(count_true(also).to_f64(), 1.0)
+        if worth > most {
+            most = worth
+            name = both
+        }
+    }
+    if used.contains(name) {
+        for c in claims {
+            let both = "$first and ${tongue.say(lex.terms[c.term].text)}"
+            if c.term != best.term && !first.contains(" and ") && both.len() <= 34 && !used.contains(both) && !says_again([lex.terms[best.term].text.clone()], lex.terms[c.term].text) { return both }
+        }
+    }
+    numbered(name, used)
+}
+
+/// Which of the members say the term.
+priv fn say_so(lex: Lexicon, members: [u64], term: u64) -> Vec<bool> {
+    let out: Vec<bool> = []
+    for m in members {
+        let found = false
+        for h in lex.hits[m] { if h.term == term { found = true } }
+        out.push(found)
+    }
+    out
+}
+
+priv fn count_true(all: [bool]) -> u64 {
+    let n: u64 = 0
+    for b in all { if b { n += 1 } }
+    n
+}
+
+priv fn numbered(first: str, used: Set<str>) -> str {
+    let name = first.clone()
+    let n: u64 = 2
+    while used.contains(name) {
+        name = "$first $n"
+        n += 1
+    }
+    name
+}

@@ -1,0 +1,260 @@
+/// The map as the page reads it, and the steps that make it.
+namespace graph
+
+@derive(std.Json)
+pub struct Region {
+    pub name: str
+    pub x: i64
+    pub y: i64
+    pub n: u64
+    pub words: Vec<str>
+    /// 0 for a big region, 1 for a smaller one inside it.
+    pub level: u64
+    /// The big region around a smaller one.
+    @std.Json(rename: "in", omit_empty: true)
+    pub inside: Option<u64> = .None
+}
+
+/// Flat lists of indexes into the projects.
+@derive(std.Json)
+pub struct Links {
+    /// From the one that uses to the one that is used, or from a fork to its parent.
+    pub uses: Vec<u64> = []
+    pub owner: Vec<u64> = []
+    pub packages: Vec<u64> = []
+    /// Two projects and how alike they are, 0 to 100.
+    pub alike: Vec<u64> = []
+}
+
+/// Two busy regions with little between them.
+@derive(std.Json)
+pub struct Gap {
+    pub a: u64
+    pub b: u64
+    pub have: u64
+    pub expect: u64
+    /// Projects that already have something of both.
+    pub near: Vec<u64>
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct Drawing {
+    pub captured_at: str
+    /// How many projects had a place when the regions were last found from nothing.
+    pub since: u64
+    pub size: Vec<i64>
+    /// Half the width and half the height of the ring around the regions, where those without a region are.
+    pub ring: Vec<i64>
+    pub x: Vec<i64>
+    pub y: Vec<i64>
+    pub r: Vec<i64>
+    pub regions: Vec<Region>
+    pub links: Links
+    /// Three terms for each pair in `links.alike`, -1 for none.
+    pub why: Vec<i64>
+    pub terms: Vec<str>
+    pub gaps: Vec<Gap>
+}
+
+/// The map from before, and the names of the projects it was made from.
+pub struct Before {
+    pub names: Vec<str>
+    pub drawing: Drawing
+}
+
+/// Works out the whole map. The same projects and the same map before give the same map again.
+pub fn draw(captured_at: str, projects: [Project], before: Option<Before>) -> Drawing {
+    let lex = read_terms(projects)
+    let by = said_by(lex, projects)
+    weigh(mut lex, by)
+    let found = find_alike(lex, projects, by)
+    let at = places(projects)
+    let uses = find_uses(projects, at)
+    let packages = find_packages(projects, lex.owner)
+    let net = net_of(projects, found.pairs, uses, packages, true)
+    let old = remember(projects, before)
+    let land = if old is .Some(o) { land_from(o, lex, projects, net) } else { new_land(lex, projects, net_of(projects, found.pairs, uses, packages, false), net) }
+    let targets = follow_whom(projects, at, found.follow)
+    follow(projects, targets, old, mut land.of)
+
+    let board = if old is .Some(o) { board_from(o, projects.len()) } else { new_board(lex, net, land, projects) }
+    place_rest(projects, net, land, targets, old, mut board)
+
+    let owners = find_owners(projects, board.x, board.y)
+    let links = Links {}
+    for u in uses {
+        links.uses.push(u.from)
+        links.uses.push(u.to)
+    }
+    for o in owners {
+        links.owner.push(o.from)
+        links.owner.push(o.to)
+    }
+    for p in packages {
+        links.packages.push(p.a)
+        links.packages.push(p.b)
+    }
+    let said = say_why(lex, found.pairs)
+    for p in found.pairs {
+        links.alike.push(p.a)
+        links.alike.push(p.b)
+        links.alike.push((p.strength * 100.0).round().to_u64())
+    }
+    let shown = regions_of(lex, projects, land, board)
+    let r = [if c == NONE { -1 } else { shown.at[c].to_i64() } for c in land.of]
+    let own = [if c == NONE { NONE } else { shown.at[c] } for c in own_only(projects, land.of)]
+    let gaps = find_gaps(lex, shown.regions, own, found.pairs)
+    Drawing {
+        captured_at: captured_at.clone(),
+        since: if old is .Some(o) { o.since } else { count_own(projects) },
+        size: [board.wide.to_i64(), board.high.to_i64()],
+        ring: [board.ring.x.to_i64(), board.ring.y.to_i64()],
+        x: [v.to_i64() for v in board.x],
+        y: [v.to_i64() for v in board.y],
+        r,
+        regions: shown.regions.clone(),
+        links,
+        why: said.0.clone(),
+        terms: said.1.clone(),
+        gaps,
+    }
+}
+
+priv fn count_own(projects: [Project]) -> u64 {
+    let n: u64 = 0
+    for p in projects {
+        if !p.follows { n += 1 }
+    }
+    n
+}
+
+/// What pulls on the map: mostly likeness, and also who uses whom. Followers aren't in it. Without `loners` it leaves out those
+/// that are like nobody and only use somebody or are used: they have a place, but no say in what the regions are.
+priv fn net_of(projects: [Project], pairs: [Pair], uses: [Arrow], packages: [Pair], loners: bool) -> Net {
+    let net = Net.new(projects.len())
+    let linked = Vec.filled<bool>(projects.len(), false)
+    for p in pairs {
+        net.join(p.a, p.b, (0.05 + 1.5 * p.strength * p.strength) * agree(projects[p.a].kinds, projects[p.b].kinds))
+        linked[p.a] = true
+        linked[p.b] = true
+    }
+    for u in uses {
+        if !projects[u.from].follows && !projects[u.to].follows && (loners || linked[u.from] && linked[u.to]) { net.join(u.from, u.to, 0.25) }
+    }
+    for p in packages {
+        if linked[p.a] && linked[p.b] { net.join(p.a, p.b, 0.04) }
+    }
+    net
+}
+
+/// Two of different kinds have less to do with each other than their words say.
+priv fn agree(a: Vec<str>, b: Vec<str>) -> f64 {
+    if a.is_empty() || b.is_empty() { return 0.8 }
+    for k in a {
+        if b.contains(k) { return 1.0 }
+    }
+    0.45
+}
+
+/// The three best reasons for each pair, as numbers into the list of terms.
+priv fn say_why(lex: Lexicon, pairs: [Pair]) -> (Vec<i64>, Vec<str>) {
+    let why: Vec<i64> = []
+    let terms: Vec<str> = []
+    let ids: Map<u64, u64> = Map.new()
+    for p in pairs {
+        let because = reasons(lex, p.a, p.b)
+        for k in 0u64..3 {
+            if k >= because.len() {
+                why.push(-1)
+                continue
+            }
+            let id = ids.lookup(because[k]) ?? terms.len()
+            if id == terms.len() {
+                ids.insert(because[k], id)
+                terms.push(lex.terms[because[k]].text.replace("-", " "))
+            }
+            why.push(id.to_i64())
+        }
+    }
+    (why, terms)
+}
+
+/// Only what stands for itself; followers are nobody's member here.
+priv fn own_only(projects: [Project], of: [u64]) -> Vec<u64> { [if projects[i].follows { NONE } else { of[i] } for i in 0..of.len()] }
+
+priv struct Shown {
+    regions: Vec<Region>
+    /// Where each small region stands among `regions`. One that is alone in its big region is shown as that one.
+    at: Vec<u64>
+}
+
+priv fn regions_of(lex: Lexicon, projects: [Project], land: Land, board: Board) -> Shown {
+    let own = own_only(projects, land.of)
+    let small = land.big.len()
+    let count = land.big_names.len()
+    let tongue = Tongue.new()
+    let own_big = [if c == NONE { NONE } else { land.big[c] } for c in own]
+    let big_claims = claims_of(lex, own_big, count, tongue)
+    let small_claims = claims_of(lex, own, small, tongue)
+    let inside = sizes(land.big, count)
+    let size = sizes(own, small)
+    let used: Set<str> = Set.new()
+    for name in land.big_names { let _ = used.insert(name.clone()) }
+    for name in land.names { let _ = used.insert(name.clone()) }
+    let regions: Vec<Region> = []
+    let big_size = sizes(own_big, count)
+    let order: Vec<u64> = [b for b in 0..count]
+    order.sort_by { a, b => match big_size[b].cmp(big_size[a]) { .Equal => a.cmp(b), o => o } }
+    let spot_of_big = Vec.filled<u64>(count, 0)
+    for b in order {
+        let name = land.big_names[b].clone()
+        // One that is mostly a single small region goes by what that one says.
+        let speaks = NONE
+        for c in 0..small {
+            if land.big[c] == b && size[c] * 2 > big_size[b] { speaks = c }
+        }
+        if name.is_empty() { name = name_for(lex, if speaks == NONE { big_claims[b] } else { small_claims[speaks] }, members_of(if speaks == NONE { own_big } else { own }, if speaks == NONE { b } else { speaks }), tongue, used, "", 0.3) }
+        let _ = used.insert(name.clone())
+        let c = middle(board, own_big, b)
+        spot_of_big[b] = regions.len()
+        regions.push(Region { name, x: c.x.round().to_i64(), y: c.y.round().to_i64(), n: big_size[b], words: words_for(lex, big_claims[b], tongue), level: 0 })
+    }
+    let at = Vec.filled<u64>(small, 0)
+    let within: Vec<u64> = [c for c in 0..small]
+    within.sort_by { a, b =>
+        match spot_of_big[land.big[a]].cmp(spot_of_big[land.big[b]]) {
+            .Equal => match size[b].cmp(size[a]) { .Equal => a.cmp(b), o => o },
+            o => o,
+        }
+    }
+    for c in within {
+        let home = spot_of_big[land.big[c]]
+        if inside[land.big[c]] == 1 {
+            at[c] = home
+            continue
+        }
+        let name = land.names[c].clone()
+        if name.is_empty() { name = name_for(lex, small_claims[c], members_of(own, c), tongue, used, regions[home].name, 0.25) }
+        let _ = used.insert(name.clone())
+        let m = middle(board, own, c)
+        at[c] = regions.len()
+        regions.push(Region { name, x: m.x.round().to_i64(), y: m.y.round().to_i64(), n: size[c], words: words_for(lex, small_claims[c], tongue), level: 1, inside: .Some(home) })
+    }
+    Shown { regions, at }
+}
+
+priv fn members_of(of: [u64], c: u64) -> Vec<u64> { [i for i in 0..of.len() if of[i] == c] }
+
+priv fn middle(board: Board, of: [u64], c: u64) -> Spot {
+    let x = 0.0
+    let y = 0.0
+    let n: f64 = 0.0
+    for i in 0..of.len() {
+        if of[i] != c { continue }
+        x += board.x[i]
+        y += board.y[i]
+        n += 1.0
+    }
+    Spot { x: x / std.f64.max(n, 1.0), y: y / std.f64.max(n, 1.0) }
+}

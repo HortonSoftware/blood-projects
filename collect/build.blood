@@ -350,21 +350,22 @@ priv fn row_of(r: Repo, sorter: Sorter, real: Map<str, str>, copy: bool) -> Row 
 /// Whether so much could not be read, or so many projects are gone, that the old list is the better one.
 priv fn is_worse(lost: u64, read: u64, now: u64, before: u64) -> bool { lost * 100 > read || now * 10 < before * 9 }
 
-/// How many projects the list at `path` has; 0 when there is no list yet.
-priv fn count_projects(path: str) -> u64 needs { std.sys.Fs } fails { Stop } {
+/// The list at `path`, if there is one yet.
+priv fn list_at(path: str) -> Option<Site> needs { std.sys.Fs } fails { Stop } {
     let there = std.sys.Fs.exists(path) catch { e => fail Stop { why: "$path: ${e.kind.message()}" } }
-    if !there { return 0 }
+    if !there { return .None }
     let site: Site = read_json(path)?
-    site.projects.len()
+    .Some(site)
 }
 
 /// Which files a build reads and writes.
 pub struct Files {
     pub raw: str
     pub site: str
+    pub map: str
 }
 
-/// Builds the list and writes it, unless it is worse than the one that is there.
+/// Builds the list and its map and writes both, unless the list is worse than the one that is there.
 pub fn write_site(files: Files, how: BuildOptions) needs { std.sys.Fs, std.sys.Stdio } fails { Stop } {
     let raw: Raw = read_json(files.raw)?
     let built = build(raw)?
@@ -373,17 +374,20 @@ pub fn write_site(files: Files, how: BuildOptions) needs { std.sys.Fs, std.sys.S
     let lost = raw.failed.len() + raw.missed.len() + raw.unlisted.len()
     say("could not read: ${raw.failed.len()} repos, ${raw.unlisted.len()} folder lists, ${raw.missed.len()} manifests")
     // Two small tries need not be about the same repos.
-    let before = if how.only { 0u64 } else { count_projects(files.site)? }
+    let old = list_at(files.site)?
+    let before: u64 = if how.only { 0 } else if old is .Some(site) { site.projects.len() } else { 0 }
     if is_worse(lost, raw.repos.len(), rows.len(), before) && !how.force {
         fail Stop { why: "Not written: $lost reads failed, and this run has ${rows.len()} projects against $before before. Run it again, or pass --force." }
     }
     let text = std.json.encode(built.site)
+    let map = map_before(files.map, old)?
     write_file(files.site, text)?
     let w = built.why
     say("manifest at the root ${w.root_manifest}, manifest in a folder ${w.nested_manifest}, Blood files counted by Blood Watch ${w.counted_files}, Blood files in the tree ${w.seen_files}")
     say("left out: no Blood found ${w.no_blood}, folders could not be read ${w.unread}, the compiler itself ${w.compiler}")
     let zipped = std.compress.gzip.compress_level(std.bytes.of_str(text), 6)
     say("${rows.len()} projects, ${std.text.fmt_f64_fixed(text.len().to_f64() / 1e6, 2)} MB, ${zipped.len() / 1000} KB gzipped")
+    write_map(files.map, built.site, map)?
     if how.report { say(report_of(built.site)) }
 }
 

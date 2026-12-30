@@ -1,0 +1,101 @@
+/// Openings: busy regions that speak alike and yet have few links between them.
+namespace graph
+
+/// Smaller regions than this have few links to anything.
+priv const BUSY: u64 = 25
+/// How many openings the map tells of, and how many of them one region may be in.
+priv const MOST_GAPS: u64 = 24
+priv const GAPS_EACH: u64 = 3
+/// Where chance alone would give fewer links than this, having none is no news.
+priv const WORTH: f64 = 4.0
+/// Regions with less in common than this are far apart for a reason.
+priv const IN_COMMON: f64 = 0.03
+
+@derive(Copy)
+priv struct Opening {
+    a: u64
+    b: u64
+    have: u64
+    expect: f64
+    score: f64
+}
+
+/// Looks at every pair of regions in different places, big or small. What chance would give comes from how many links the projects of each
+/// region have: if those went anywhere on the map, how many would join the two. Most links stay at home, so nearly every pair has fewer than
+/// that. What makes an opening is that the two speak alike all the same.
+/// `r` is the smallest region of each project.
+priv fn find_gaps(lex: Lexicon, regions: [Region], r: [u64], pairs: [Pair]) -> Vec<Gap> {
+    let count = regions.len()
+    let around: Vec<u64> = [if i == NONE { NONE } else { regions[i].inside ?? i } for i in r]
+    let between: Vec<Vec<u64>> = [Vec.filled<u64>(count, 0) for i in 0..count]
+    let ends = Vec.filled<f64>(count, 0.0)
+    let all: f64 = 0.0
+    for p in pairs {
+        if r[p.a] == NONE || r[p.b] == NONE { continue }
+        all += 2.0
+        for from in circles(r[p.a], around[p.a]) {
+            ends[from] += 1.0
+            for to in circles(r[p.b], around[p.b]) {
+                between[from][to] += 1
+                if from != to { between[to][from] += 1 }
+            }
+        }
+        for from in circles(r[p.b], around[p.b]) { ends[from] += 1.0 }
+    }
+    let said = voices(lex, around, count)
+    let small = voices(lex, r, count)
+    for i in 0..count {
+        if regions[i].level == 1 { said[i] = small[i].clone() }
+    }
+    let found: Vec<Opening> = []
+    for a in 0..count {
+        for b in (a + 1)..count {
+            if regions[a].n < BUSY || regions[b].n < BUSY || (regions[a].inside ?? a) == (regions[b].inside ?? b) { continue }
+            let have = between[a][b]
+            let expect = ends[a] * ends[b] / std.f64.max(all, 1.0)
+            if expect < WORTH || have.to_f64() > expect * 0.2 { continue }
+            let alike = alike_voices(said[a], said[b])
+            if alike < IN_COMMON { continue }
+            found.push(Opening { a, b, have, expect, score: alike.sqrt() * (expect - have.to_f64()) / expect.sqrt() })
+        }
+    }
+    found.sort_by { p, q => if p.score > q.score { .Less } else if p.score < q.score { .Greater } else { match p.a.cmp(q.a) { .Equal => p.b.cmp(q.b), o => o } } }
+    let used = Vec.filled<u64>(count, 0)
+    let gaps: Vec<Gap> = []
+    for o in found {
+        if gaps.len() == MOST_GAPS { break }
+        if used[o.a] >= GAPS_EACH || used[o.b] >= GAPS_EACH { continue }
+        let near = both_ways(lex, r, around, said, o)
+        if near.len() < 2 { continue }
+        used[o.a] += 1
+        used[o.b] += 1
+        gaps.push(Gap { a: o.a, b: o.b, have: o.have, expect: o.expect.round().to_u64(), near })
+    }
+    gaps
+}
+
+/// The small region and the big one around it, once when they are the same.
+priv fn circles(small: u64, big: u64) -> Vec<u64> { if small == big { [big] } else { [small, big] } }
+
+/// The projects of either region that have the most of the other.
+priv fn both_ways(lex: Lexicon, r: [u64], around: [u64], said: [Map<u64, f64>], o: Opening) -> Vec<u64> {
+    let found: Vec<(u64, f64)> = []
+    for i in 0..r.len() {
+        if r[i] == NONE || !(r[i] == o.a || around[i] == o.a || r[i] == o.b || around[i] == o.b) { continue }
+        let s = std.f64.min(fit(lex.hits[i], said[o.a]), fit(lex.hits[i], said[o.b]))
+        if s > 0.06 { found.push((i, s)) }
+    }
+    found.sort_by { p, q => if p.1 > q.1 { .Less } else if p.1 < q.1 { .Greater } else { p.0.cmp(q.0) } }
+    [found[k].0 for k in 0..std.num.min(4, found.len())]
+}
+
+/// How well a project's words fit what a region says, 0 to 1.
+priv fn fit(hits: [Hit], voice: Map<u64, f64>) -> f64 {
+    let sum = 0.0
+    let length = 0.0
+    for h in hits {
+        length += square(h.weight)
+        sum += h.weight * (voice.lookup(h.term) ?? 0.0)
+    }
+    if length > 0.0 { sum / length.sqrt() } else { 0.0 }
+}

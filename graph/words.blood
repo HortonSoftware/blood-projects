@@ -1,0 +1,428 @@
+/// The words a project says about itself, made alike: "Text editors" and the topic `text-editor` are one term.
+namespace graph
+
+/// What the map needs to know about a project.
+pub struct Project {
+    /// "owner/name".
+    pub name: str
+    pub description: str = ""
+    pub topics: Vec<str> = []
+    /// The kinds the list sorts it into, such as "games".
+    pub kinds: Vec<str> = []
+    /// Blood's own packages that it uses.
+    pub packages: Vec<str> = []
+    /// Other people's packages that it uses, as "owner/name".
+    pub community: Vec<str> = []
+    /// What it is a fork of, or `""`.
+    pub parent: str = ""
+    /// A fork, a copy or an archived project. It goes where the others put it and moves nobody.
+    pub follows: bool = false
+}
+
+/// How often a project says a term, and how loudly: a topic counts more than a word at the end of a long description.
+@derive(Copy)
+pub struct Hit {
+    term: u64
+    weight: f64
+    /// Whether only the project's name says it. Names are often a pun, so that is weak evidence.
+    name_only: bool = false
+}
+
+pub struct Term {
+    text: str
+    /// How many owners say it. One owner with a hundred projects still counts once.
+    owners: u64 = 0
+    /// How much it says about a project; 0 for a term that says nothing.
+    weight: f64 = 0.0
+    /// Too common to join two projects by itself.
+    weak: bool = false
+    is_package: bool = false
+    /// Whether several owners chose it as a topic, which makes it a subject and not just a word.
+    is_subject: bool = false
+}
+
+pub struct Lexicon {
+    terms: Vec<Term>
+    /// The terms of each project, each once.
+    hits: Vec<Vec<Hit>>
+    owner: Vec<u64>
+    owners: u64
+}
+
+/// Words that say nothing about what a project is for.
+priv const STOP: str = """
+x86-64 pretty gpl gplv2 gplv3 gpl-3 agpl agplv3 lgpl mit-license apache-2 mpl operating tale tales recording streaming
+a an the of for and to in with from on by is are it its as at or that this your you i my we our they their them he she his her one two three four five six seven eight nine ten no not
+into over than then there here when where which while who what why how all any each every some many more most much few less least other another same own only just also even still yet too very
+can could will would should may might must do does did done doing be been being was were has have had having get gets got let lets make makes made making use uses used using user users
+without within across between against around through via per up down out off back before after again once both either neither so but if else because until about above below under
+new old first second third last next early late now today daily day days year years time times real live ready current latest recent modern future
+fast faster fastest quick quickly slow speed speedy blazing blazingly stupidly ultra super hyper extremely insanely incredibly highly high higher low lower small smaller smallest tiny minimal minimalist minimalistic lightweight light simple simply easy easily big bigger large larger huge full fully complete completely entire entirely whole total
+good better best great nice beautiful elegant clean clear smart powerful robust reliable stable solid safe secure safely proper properly correct correctly exact exactly true false plain pure purely
+open source opensource free project repo repository repositorie code codebase program programming programmer software app application tool toolkit tooling utility utilitie library librarie package module lib framework engine system suite kit solution service product platform core base based basic
+written write writes writing wrote rewritten rewrite rewrites build builds building built rebuild rebuilt implement implements implemented implementation implementing create creates created creating develop developed developer developers development provide provides provided support supports supported supporting include includes included including contain contains
+language lang version versions release released port ports ported porting native natively compatible compatibility compliant official unofficial independent independently standalone experimental experiment alpha beta prealpha pre-alpha pre preview prototype demo demonstration example sample template starter boilerplate poc proof concept wip work works working worked worker progress toy hobby personal learning learn exploring explore exploration playground
+inspired like alternative replacement replace replaces clone fork forked copy original originally style styled aware driven powered friendly focused oriented first-class powering
+zero single multi dependency dependencie dependent free-standing freestanding cap caps capability unsafe binary executable file line lines byte bytes kb mb gb ms sec second minute hour x86 x64 x86_64 arm arm64 aarch64
+run runs running ran start starts started set sets setup add adds added adding take takes taking give gives keep keeps put puts show shows showing see look find finds go goes going come comes turn turns want wants need needs try know known help helps handle handles handling allow allows enable enables offer offers bring brings call calls called read reads work-in-progress support-for
+thing things way ways something anything everything nothing part parts part-of piece kind type types level lot bit bits number numbers name names item items list lists set example-of case feature features option options style mode modes state result results change changes check checks checked
+people person human humans someone everyone anyone yourself itself themselves me us
+com https http www github io org dev html readme md docs doc documentation license mit apache bsd gpl
+world hello test tests tested testing hand inside outside end top side left right front behind place
+various several different common general generic standard custom customizable configurable flexible extensible modular portable cross multiple dual
+de la el en y para con un una del los las por que es und der die das mit fur ein eine von le les des et pour dans du di il
+bloodlang bloody blood-lang blood-language blood-programming blood-programming-language bleed bleeding hemo haemo heme sanguine crimson scarlet red vein vampire vampiric transfusion coagulation blood-so blood-app
+self hosted hostable fail failed closed formally hour variant related turbo mini max pro plus lite edition community organization company team account u2014 u2019 recovery
+don doesn isn aren won re ve ll vs etc eg ie am pm ok yes
+"""
+
+/// Words that are true of too many projects to join two of them: they only help another term along.
+priv const WEAK: str = """
+web-ui tanstack pcm wav
+macos mac osx windows linux unix ios ipados android arm wasm webassembly wasm32 web browser desktop mobile server client cli gui ui api sdk rust python typescript javascript node nodejs go golang c c++ java swift kotlin ruby php
+performance parallel concurrent async offline local local-first self-hosted privacy private apple silicon apple-silicon cross-platform command-line command terminal data text model runtime interface program-synthesis
+zero-unsafe zero-dependency systems-programming system-programming open-source developer-tool dev-tool productivity macos-app desktop-app web-app native-app windows-app mac-app command-line-tool python-library port porting benchmark
+win32 windows-11 windows-10 macos-arm64 blood-port rust-port pure-blood self-contained single-binary single-file proof-of-concept agent ai ai-agent llm tool-use computer machine machines screen window windows page site website project-management memory format formats deterministic interactive visual virtual output input draw drawn drawing
+control session protocol wire host device network bound typed schema remote public shared share static dynamic automatic automated automation auto extension plugin bindings binding wrapper object table tree map index view viewer editor manager generator parser player reader builder runner launcher monitor explorer tracker recorder
+usage account request response content color colour animation effect render rendering renderer image audio video document note notes word history log key value event message task process thread point space block step report rule action feed board card button menu bar tab panel layer theme design art studio production quality original pack
+"""
+
+/// Different spellings of one thing.
+priv const SAME: str = """
+k8s=kubernetes py=python postgres=postgresql pg=postgresql golang=go js=javascript ts=typescript db=database osx=macos mac=macos wasm=webassembly wasm32=webassembly wasm32-unknown-unknown=webassembly nodejs=node node-js=node
+terminal-ui=tui terminal-user-interface=tui text-user-interface=tui terminal-interface=tui terminal-app=tui commandline=cli command-line=cli command-line-tool=cli command-line-interface=cli cli-tool=cli cli-app=cli
+stt=speech-to-text speech-recognition=speech-to-text automatic-speech-recognition=speech-to-text asr=speech-to-text dictation=speech-to-text voice-dictation=speech-to-text voice-to-text=speech-to-text transcription=speech-to-text tts=text-to-speech speech-synthesis=text-to-speech
+model-context-protocol=mcp mcp-server=mcp mcp-client=mcp large-language-model=llm language-model=llm agentic-ai=ai-agent ai-coding-agent=coding-agent code-agent=coding-agent coding-assistant=coding-agent ai-coding=coding-agent agentic-coding=coding-agent claude=claude-code openai-codex=codex codex-cli=codex
+minecraft-mod=minecraft minecraft-mods=minecraft marrow-mod=marrow gamedev=game-development game-dev=game-development games=game videogame=game video-game=game browser-game=web-game
+web-server=http-server rest-api=rest restful=rest web-framework=http-framework http-framework=http-framework crypto=cryptography encryption=cryptography
+operating-system=osdev os-development=osdev os-dev=osdev hobby-os=osdev virtual-machine=vm neovim-plugin=neovim nvim=neovim vscode-extension=vscode visual-studio-code=vscode vs-code=vscode code-editor=text-editor
+bit-torrent=bittorrent torrent=bittorrent torrent-client=bittorrent git-client=git git-gui=git version-control=git sqlite3=sqlite ray-tracer=ray-tracing raytracing=ray-tracing raytracer=ray-tracing path-tracing=ray-tracing path-tracer=ray-tracing pathtracer=ray-tracing
+screen-capture=screenshot screen-recording=screen-recorder screencast=screen-recorder menubar=menu-bar menu-bar-app=menu-bar statusbar=status-bar markdown-editor=markdown markdown-viewer=markdown programming-language=programming-language compilers=compiler
+formally-verified=formal-verification formal-method=formal-verification formal-proof=formal-verification web-browser=web-browser browser-engine=web-browser web-engine=web-browser machine-learning=machine-learning ml=machine-learning deep-learning=machine-learning
+spreadsheets=spreadsheet excel=spreadsheet xlsx=spreadsheet openapi=openapi swagger=openapi crdts=crdt colour=color postgre=postgresql redis-server=redis valkey=redis docker-container=docker oci=container containers=container
+"""
+
+priv struct Tables {
+    stop: Set<str>
+    weak: Set<str>
+    same: Map<str, str>
+}
+
+priv fn Tables.new() -> Tables {
+    let stop: Set<str> = Set.new()
+    let weak: Set<str> = Set.new()
+    let same: Map<str, str> = Map.new()
+    for w in pieces(STOP) { let _ = stop.insert(w.clone()) }
+    for w in pieces(WEAK) { let _ = weak.insert(w.clone()) }
+    for pair in pieces(SAME) {
+        let halves = pair.split("=")
+        same.insert(halves[0].clone(), halves[1].clone())
+    }
+    Tables { stop, weak, same }
+}
+
+priv fn pieces(list: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for line in list.lines() {
+        for w in line.split(" ") {
+            if !w.is_empty() { out.push(w.clone()) }
+        }
+    }
+    out
+}
+
+priv fn is_address(chunk: str) -> bool {
+    if chunk.contains("://") || chunk.starts_with("www.") || chunk.contains("@") { return true }
+    for end in [".com", ".org", ".dev", ".io", ".sh", ".net", ".app", ".ai", ".blood", ".md"] {
+        let .Some(at) = find_at(chunk, end) else { continue }
+        let after = at + end.len()
+        if at > 0 && (after == chunk.len() || !std.text.is_ascii_alnum(chunk.byte(after))) { return true }
+    }
+    false
+}
+
+priv fn find_at(s: str, what: str) -> Option<u64> { try { .Some(s.find(what)?) } catch { std.NotFound {} => .None } }
+
+/// Whether a word is a number, a version or a size, such as "42", "v0", "120fps" or "10x".
+priv fn is_measure(w: str) -> bool {
+    let from: u64 = if w.byte(0) == 'v' && w.len() > 1 { 1 } else { 0 }
+    let at = from
+    while at < w.len() && std.text.is_ascii_digit(w.byte(at)) { at += 1 }
+    if at == from { return false }
+    let unit = w[at..].clone().replace("+", "")
+    unit.is_empty() || from == 1 || " x k m ms kb mb gb fps hz khz th st nd rd px bit s ns us b loc min ".contains(" $unit ")
+}
+
+/// The words of `text` in small letters. `""` stands where a phrase can't go on: at a comma, a number or an address.
+priv fn words_of(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for piece in text.replace("\t", " ").replace("\\u201", " ").split(" ") {
+        if piece.is_empty() { continue }
+        if is_address(piece) {
+            out.push("")
+            continue
+        }
+        let low = std.text.ascii_lower_str(piece).replace(".js", "js").replace("'s", "").replace("\u{2019}s", "")
+        let word = ""
+        for i in 0..low.len() {
+            let b = low.byte(i)
+            if std.text.is_ascii_alnum(b) || ((b == '+' || b == '#') && !word.is_empty()) {
+                word.push_byte(b)
+                continue
+            }
+            add_word(mut out, word)
+            word = ""
+            if b != '-' && b != '_' { out.push("") }
+        }
+        add_word(mut out, word)
+    }
+    out
+}
+
+priv fn add_word(mut out: Vec<str>, word: str) {
+    if word.is_empty() { return }
+    if is_measure(word) { out.push("") } else { out.push(word.clone()) }
+}
+
+/// "BloodPlayer_kit" as text: "Blood Player kit". A name in capitals stays in one piece.
+priv fn spaced(name: str) -> str {
+    let out = ""
+    for i in 0..name.len() {
+        let b = name.byte(i)
+        if b == '-' || b == '_' || b == '.' {
+            out.push(" ")
+            continue
+        }
+        if i > 0 && std.text.is_ascii_upper(b) && std.text.is_ascii_lower(name.byte(i - 1)) { out.push(" ") }
+        std.text.push_scalar(mut out, b.to_u32())
+    }
+    out
+}
+
+/// "editors" is "editor" when somebody also writes "editor".
+priv fn singular(w: str, known: Map<str, u64>) -> str {
+    let n = w.len()
+    if n < 4 || !w.ends_with("s") || w.ends_with("ss") || w.ends_with("us") || w.ends_with("is") || w.ends_with("os") || w == "canvas" || w == "kubernetes" { return w.clone() }
+    if w.ends_with("ies") {
+        let y = w[..n - 3].clone()
+        y.push("y")
+        if known.contains(y) { return y }
+    }
+    if w.ends_with("ses") || w.ends_with("xes") || w.ends_with("ches") || w.ends_with("shes") {
+        let short = w[..n - 2].clone()
+        if known.contains(short) && !known.contains(w[..n - 1].clone()) { return short }
+    }
+    let short = w[..n - 1].clone()
+    if known.contains(short) { short } else { w.clone() }
+}
+
+priv fn owner_of(name: str) -> str { name.split("/")[0].clone() }
+
+priv fn short_name(name: str) -> str {
+    let .Some(at) = find_at(name, "/") else { return name.clone() }
+    name[at + 1..].clone()
+}
+
+/// Counts what each owner says, once for each owner.
+priv struct Votes {
+    seen: Map<str, u64>
+    owners: Map<str, u64>
+}
+
+priv fn Votes.new() -> Votes { Votes { seen: Map.new(), owners: Map.new() } }
+
+/// Projects come sorted by owner, so the last owner who said it is enough to know.
+priv fn Votes.say(mut v: Votes, what: str, owner: u64) {
+    if v.seen.lookup(what) is .Some(last) && last == owner { return }
+    v.seen.insert(what.clone(), owner)
+    v.owners.insert(what.clone(), (v.owners.lookup(what) ?? 0) + 1)
+}
+
+priv struct Text {
+    name: Vec<str>
+    about: Vec<str>
+    topics: Vec<Vec<str>>
+}
+
+/// Reads the words of all projects and makes them into terms.
+priv fn read_terms(projects: [Project]) -> Lexicon {
+    let tables = Tables.new()
+    let owner_ids: Map<str, u64> = Map.new()
+    let owner: Vec<u64> = []
+    for p in projects {
+        let o = std.text.ascii_lower_str(owner_of(p.name))
+        let id = owner_ids.lookup(o) ?? owner_ids.len()
+        owner_ids.insert(o, id)
+        owner.push(id)
+    }
+    let texts: Vec<Text> = []
+    for p in projects {
+        let topics: Vec<Vec<str>> = []
+        for t in p.topics { topics.push([w.clone() for w in std.text.ascii_lower_str(t).split("-") if !w.is_empty()]) }
+        texts.push(Text { name: words_of(spaced(short_name(p.name))), about: words_of(p.description), topics })
+    }
+    // Followers say what others said before them, so only the rest have a vote.
+    let order: Vec<u64> = [i for i in 0..projects.len() if !projects[i].follows]
+    order.sort_by { a, b => match owner[a].cmp(owner[b]) { .Equal => a.cmp(b), o => o } }
+
+    let known = Votes.new()
+    for i in order {
+        for w in texts[i].about { known.say(w, owner[i]) }
+        for t in texts[i].topics {
+            for w in t { known.say(w, owner[i]) }
+        }
+    }
+    let texts = [Text {
+        name: [singular(w, known.owners) for w in text.name],
+        about: [singular(w, known.owners) for w in text.about],
+        topics: [[singular(w, known.owners) for w in t] for t in text.topics],
+    } for text in texts]
+    let subjects = Votes.new()
+    for i in order {
+        for t in texts[i].topics {
+            let whole = std.text.join(t, "-")
+            subjects.say(tables.same.lookup(whole) ?? whole, owner[i])
+        }
+    }
+    let phrases = phrases_of(texts, owner, order, tables)
+    let lex = Lexicon { terms: [], hits: [], owner: owner.clone(), owners: owner_ids.len() }
+    let ids: Map<str, u64> = Map.new()
+    for i in 0..projects.len() { lex.hits.push(hits_of(projects[i], texts[i], phrases, tables, mut ids, mut lex.terms)) }
+    for t in mut lex.terms { t.is_subject = !t.is_package && (subjects.owners.lookup(t.text) ?? 0) >= 2 }
+    lex
+}
+
+/// The phrases worth reading as one: topics of several words, and pairs that stand together far more often than by chance.
+priv fn phrases_of(texts: [Text], owner: [u64], order: [u64], tables: Tables) -> Set<str> {
+    let topics = Votes.new()
+    let pairs = Votes.new()
+    let words = Votes.new()
+    for i in order {
+        for t in texts[i].topics {
+            if t.len() >= 2 && t.len() <= 4 { topics.say(std.text.join(t, "-"), owner[i]) }
+        }
+        let about: [str] = texts[i].about
+        for k in 0..about.len() {
+            if about[k].is_empty() { continue }
+            words.say(about[k], owner[i])
+            if k + 1 < about.len() && !about[k + 1].is_empty() && !tables.stop.contains(about[k]) && !tables.stop.contains(about[k + 1]) {
+                pairs.say("${about[k]}-${about[k + 1]}", owner[i])
+            }
+        }
+    }
+    let out: Set<str> = Set.new()
+    topics.owners.for_each { t, n => if n >= 2 { let _ = out.insert(t.clone()) } }
+    let all = owner_count(owner).to_f64()
+    pairs.owners.for_each { pair, n =>
+        if n >= 4 {
+            let halves = pair.split("-")
+            let a = (words.owners.lookup(halves[0]) ?? 1).to_f64()
+            let b = (words.owners.lookup(halves[1]) ?? 1).to_f64()
+            if n.to_f64() * all / (a * b) > 6.0 { let _ = out.insert(pair.clone()) }
+        }
+    }
+    // The spellings of `SAME` are read in descriptions too.
+    for key in tables.same.keys_view() {
+        if key.contains("-") { let _ = out.insert(key.clone()) }
+    }
+    out
+}
+
+priv fn owner_count(owner: [u64]) -> u64 {
+    let top: u64 = 0
+    for o in owner { top = std.num.max(top, o + 1) }
+    top
+}
+
+priv struct Gathered {
+    ids: Vec<u64> = []
+    weights: Vec<f64> = []
+    name_only: Vec<bool> = []
+}
+
+/// Keeps the loudest time a project says a term.
+priv fn Gathered.add(mut g: Gathered, id: u64, weight: f64, name_only: bool) {
+    for k in 0..g.ids.len() {
+        if g.ids[k] == id {
+            g.weights[k] = std.f64.max(g.weights[k], weight)
+            g.name_only[k] = g.name_only[k] && name_only
+            return
+        }
+    }
+    g.ids.push(id)
+    g.weights.push(weight)
+    g.name_only.push(name_only)
+}
+
+/// The number of a term, which is new when nobody said it before. `.None` for a word that says nothing.
+priv fn term_id(raw: str, tables: Tables, mut ids: Map<str, u64>, mut terms: Vec<Term>) -> Option<u64> {
+    let text = tables.same.lookup(raw) ?? raw.clone()
+    if text.len() < 2 || text == "blood" || text.starts_with("blood-") || text.ends_with("-blood") || tables.stop.contains(text) || tables.stop.contains(raw) { return .None }
+    if ids.lookup(text) is .Some(id) { return .Some(id) }
+    let id = terms.len()
+    ids.insert(text.clone(), id)
+    terms.push(Term { weak: tables.weak.contains(text) || tables.weak.contains(raw), text })
+    .Some(id)
+}
+
+priv fn hits_of(p: Project, text: Text, phrases: Set<str>, tables: Tables, mut ids: Map<str, u64>, mut terms: Vec<Term>) -> Vec<Hit> {
+    let g = Gathered {}
+    for t in text.topics {
+        let whole = std.text.join(t, "-")
+        if term_id(whole, tables, mut ids, mut terms) is .Some(id) { g.add(id, 1.6, false) }
+        if t.len() > 1 && !tables.stop.contains(whole) {
+            for w in t {
+                if term_id(w, tables, mut ids, mut terms) is .Some(id) { g.add(id, 0.5, false) }
+            }
+        }
+    }
+    say_all(text.about, phrases, tables, false, mut g, mut ids, mut terms)
+    say_all(text.name, phrases, tables, true, mut g, mut ids, mut terms)
+    for u in p.packages {
+        // "@" keeps the package `regex` apart from the word.
+        let key = "@$u"
+        let id = ids.lookup(key) ?? terms.len()
+        if id == terms.len() {
+            ids.insert(key, id)
+            terms.push(Term { text: "$u package", weak: true, is_package: true })
+        }
+        g.add(id, 0.4, false)
+    }
+    [Hit { term: g.ids[k], weight: g.weights[k], name_only: g.name_only[k] } for k in 0..g.ids.len()]
+}
+
+/// Reads running text: the longest phrase that is known, or else the word. The words of a phrase count too, but less.
+priv fn say_all(words: [str], phrases: Set<str>, tables: Tables, in_name: bool, mut g: Gathered, mut ids: Map<str, u64>, mut terms: Vec<Term>) {
+    let at: u64 = 0
+    let said: u64 = 0
+    while at < words.len() {
+        if words[at].is_empty() {
+            at += 1
+            continue
+        }
+        // What a project is comes first in its description; what it happens to support comes later.
+        let weight = (if in_name { 0.6 } else { 1.0 }) * (if said < 14 { 1.0 } else if said < 28 { 0.7 } else { 0.45 })
+        let long: u64 = 1
+        let phrase = words[at].clone()
+        let best = ""
+        for k in 1u64..4 {
+            if at + k >= words.len() || words[at + k].is_empty() { break }
+            phrase.push("-")
+            phrase.push(words[at + k])
+            if phrases.contains(phrase) {
+                best = phrase.clone()
+                long = k + 1
+            }
+        }
+        if long > 1 {
+            if term_id(best, tables, mut ids, mut terms) is .Some(id) { g.add(id, weight * 1.3, in_name) }
+            for k in 0..long {
+                if term_id(words[at + k], tables, mut ids, mut terms) is .Some(id) { g.add(id, weight * 0.5, in_name) }
+            }
+        } else if term_id(words[at], tables, mut ids, mut terms) is .Some(id) {
+            g.add(id, weight, in_name)
+        }
+        at += long
+        said += long
+    }
+}

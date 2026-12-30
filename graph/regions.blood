@@ -1,0 +1,332 @@
+/// Regions: groups of projects with many links among themselves, found by the Louvain method, and the bigger regions they form.
+namespace graph
+
+@derive(Copy)
+pub struct Edge {
+    to: u64
+    weight: f64
+}
+
+/// A graph as the neighbours of each node, both ways.
+pub struct Net {
+    near: Vec<Vec<Edge>>
+}
+
+pub fn Net.new(n: u64) -> Net { Net { near: [[] for i in 0..n] } }
+
+pub fn Net.join(mut g: Net, a: u64, b: u64, weight: f64) {
+    if a == b || weight <= 0.0 { return }
+    g.near[a].push(Edge { to: b, weight })
+    g.near[b].push(Edge { to: a, weight })
+}
+
+/// No region.
+priv const NONE: u64 = std.u64.MAX
+
+/// The state of one round of the Louvain method.
+pub struct Groups {
+    of: Vec<u64>
+    /// The links that end in each group, and what each node brings.
+    total: Vec<f64>
+    degree: Vec<f64>
+    /// Weight of all links, counted from both ends.
+    all: f64
+}
+
+pub fn Groups.new(g: Net, inner: [f64], start: [u64]) -> Groups {
+    let n = g.near.len()
+    let degree: Vec<f64> = []
+    for i in 0..n {
+        let d = inner[i]
+        for e in g.near[i] { d += e.weight }
+        degree.push(d)
+    }
+    let total = Vec.filled<f64>(n, 0.0)
+    let all = 0.0
+    for i in 0..n {
+        total[start[i]] += degree[i]
+        all += degree[i]
+    }
+    Groups { of: start.to_vec(), total, degree, all }
+}
+
+/// Moves each free node to the group where it has the most links beyond chance, until no move helps.
+/// `grain` over 1 gives smaller groups.
+pub fn Groups.settle(mut s: Groups, g: Net, free: [bool], grain: f64) -> bool {
+    let n = g.near.len()
+    let moved = false
+    let toward = Vec.filled<f64>(n, 0.0)
+    if s.all <= 0.0 { return false }
+    for round in 0u64..40 {
+        let moves: u64 = 0
+        for i in 0..n {
+            if !free[i] || g.near[i].is_empty() { continue }
+            let seen: Vec<u64> = []
+            for e in g.near[i] {
+                let c = s.of[e.to]
+                if toward[c] == 0.0 { seen.push(c) }
+                toward[c] += e.weight
+            }
+            let here = s.of[i]
+            let pull = s.degree[i] * grain / s.all
+            s.total[here] -= s.degree[i]
+            let best = here
+            let most = toward[here] - s.total[here] * pull
+            for c in seen {
+                let gain = toward[c] - s.total[c] * pull
+                if gain > most + 1e-9 {
+                    most = gain
+                    best = c
+                }
+            }
+            for c in seen { toward[c] = 0.0 }
+            s.total[best] += s.degree[i]
+            if best != here {
+                s.of[i] = best
+                moves += 1
+            }
+        }
+        if moves == 0 { break }
+        moved = true
+    }
+    moved
+}
+
+/// Gives the groups the numbers 0, 1, 2 … in the order of their first member, and answers how many there are.
+priv fn renumber(mut of: Vec<u64>) -> u64 {
+    let ids: Map<u64, u64> = Map.new()
+    for c in mut of {
+        if c == NONE { continue }
+        let id = ids.lookup(c) ?? ids.len()
+        ids.insert(c, id)
+        c = id
+    }
+    ids.len()
+}
+
+/// Groups the nodes of `g`: settles them, makes each group a node, and goes on until nothing changes.
+priv fn communities(g: Net, grain: f64) -> Vec<u64> {
+    let n = g.near.len()
+    let of: Vec<u64> = [i for i in 0..n]
+    let net = Net { near: g.near.clone() }
+    let inner = Vec.filled<f64>(n, 0.0)
+    for level in 0u64..12 {
+        let m = net.near.len()
+        let start: Vec<u64> = [i for i in 0..m]
+        let s = Groups.new(net, inner, start)
+        if !s.settle(net, Vec.filled<bool>(m, true), grain) { break }
+        let count = renumber(mut s.of)
+        for i in 0..n { of[i] = s.of[of[i]] }
+        let next = folded(net, inner, s.of, count)
+        net = Net { near: next.0.near.clone() }
+        inner = next.1.clone()
+    }
+    // One more round over single nodes: some sit in a group that has since grown away from them.
+    let s = Groups.new(g, Vec.filled<f64>(n, 0.0), of)
+    let _ = s.settle(g, Vec.filled<bool>(n, true), grain)
+    let _ = renumber(mut s.of)
+    s.of.clone()
+}
+
+/// Each group as one node. What was inside a group stays with it as weight of its own.
+priv fn folded(g: Net, inner: [f64], of: [u64], count: u64) -> (Net, Vec<f64>) {
+    let sums: Vec<Map<u64, f64>> = [Map.new() for i in 0..count]
+    let own = Vec.filled<f64>(count, 0.0)
+    for i in 0..g.near.len() {
+        own[of[i]] += inner[i]
+        for e in g.near[i] {
+            let a = of[i]
+            let b = of[e.to]
+            if a == b { own[a] += e.weight } else { sums[a].insert(b, (sums[a].lookup(b) ?? 0.0) + e.weight) }
+        }
+    }
+    let out = Net.new(count)
+    for a in 0..count {
+        for key in sums[a].keys_view() { out.near[a].push(Edge { to: key, weight: sums[a].lookup(key) ?? 0.0 }) }
+    }
+    (out, own)
+}
+
+priv fn sizes(of: [u64], count: u64) -> Vec<u64> {
+    let out = Vec.filled<u64>(count, 0)
+    for c in of {
+        if c != NONE { out[c] += 1 }
+    }
+    out
+}
+
+/// Lets groups under `least` go: each member joins the neighbours it has the most links with, or stays without a group.
+priv fn dissolve_small(g: Net, mut of: Vec<u64>, least: u64) -> u64 {
+    let count = renumber(mut of)
+    let size = sizes(of, count)
+    for i in 0..of.len() {
+        if of[i] != NONE && size[of[i]] < least { of[i] = NONE }
+    }
+    for round in 0u64..3 {
+        let next = of.clone()
+        for i in 0..of.len() {
+            if of[i] == NONE { next[i] = strongest(g, of, i) }
+        }
+        of = next.clone()
+    }
+    renumber(mut of)
+}
+
+/// The group that `i` has the most links with.
+priv fn strongest(g: Net, of: [u64], i: u64) -> u64 {
+    let ids: Vec<u64> = []
+    let sums: Vec<f64> = []
+    for e in g.near[i] {
+        let c = of[e.to]
+        if c == NONE { continue }
+        let at = ids.len()
+        for k in 0..ids.len() {
+            if ids[k] == c { at = k }
+        }
+        if at == ids.len() {
+            ids.push(c)
+            sums.push(0.0)
+        }
+        sums[at] += e.weight
+    }
+    let best = NONE
+    let most = 0.0
+    for k in 0..ids.len() {
+        if sums[k] > most {
+            most = sums[k]
+            best = ids[k]
+        }
+    }
+    best
+}
+
+/// What the projects of each group say, as a direction of length 1.
+priv fn voices(lex: Lexicon, of: [u64], count: u64) -> Vec<Map<u64, f64>> {
+    let out: Vec<Map<u64, f64>> = [Map.new() for i in 0..count]
+    for i in 0..of.len() {
+        if of[i] == NONE { continue }
+        let length = 0.0
+        for h in lex.hits[i] { length += square(h.weight) }
+        if length == 0.0 { continue }
+        let c = of[i]
+        for h in lex.hits[i] {
+            if h.weight > 0.0 { out[c].insert(h.term, (out[c].lookup(h.term) ?? 0.0) + h.weight / length.sqrt()) }
+        }
+    }
+    for m in mut out {
+        let length = 0.0
+        for v in m.values_view() { length += square(v) }
+        let by = std.f64.max(length.sqrt(), 1e-9)
+        m.for_each_mut { _, v => v /= by }
+    }
+    out
+}
+
+priv fn alike_voices(a: Map<u64, f64>, b: Map<u64, f64>) -> f64 {
+    let sum = 0.0
+    a.for_each { t, v => sum += v * (b.lookup(t) ?? 0.0) }
+    sum
+}
+
+priv fn same_kinds(a: Map<str, f64>, b: Map<str, f64>) -> f64 {
+    let sum = 0.0
+    a.for_each { k, v => sum += v * (b.lookup(k) ?? 0.0) }
+    sum
+}
+
+/// How the projects of each group spread over the kinds of the list, as a direction of length 1.
+priv fn kinds_in(projects: [Project], of: [u64], count: u64) -> Vec<Map<str, f64>> {
+    let out: Vec<Map<str, f64>> = [Map.new() for i in 0..count]
+    for i in 0..of.len() {
+        if of[i] == NONE { continue }
+        for k in projects[i].kinds { out[of[i]].insert(k.clone(), (out[of[i]].lookup(k) ?? 0.0) + 1.0) }
+    }
+    for m in mut out {
+        let length = 0.0
+        for v in m.values_view() { length += square(v) }
+        let by = std.f64.max(length.sqrt(), 1e-9)
+        m.for_each_mut { _, v => v /= by }
+    }
+    out
+}
+
+/// How much each two groups have to do with each other: their links beyond chance, how alike they speak, and whether they are of a kind.
+priv fn kinship(g: Net, lex: Lexicon, projects: [Project], of: [u64], count: u64) -> Vec<Vec<f64>> {
+    let links: Vec<Vec<f64>> = [Vec.filled<f64>(count, 0.0) for i in 0..count]
+    let out = Vec.filled<f64>(count, 0.0)
+    let all = 0.0
+    for i in 0..of.len() {
+        if of[i] == NONE { continue }
+        for e in g.near[i] {
+            let b = of[e.to]
+            if b == NONE || b == of[i] { continue }
+            links[of[i]][b] += e.weight
+            out[of[i]] += e.weight
+            all += e.weight
+        }
+    }
+    let said = voices(lex, of, count)
+    let kinds = kinds_in(projects, of, count)
+    let kin: Vec<Vec<f64>> = [Vec.filled<f64>(count, 0.0) for i in 0..count]
+    for a in 0..count {
+        for b in (a + 1)..count {
+            let chance = out[a] * out[b] / std.f64.max(all, 1.0)
+            let ratio = links[a][b] / (chance + 2.0)
+            let k = std.f64.min(ratio, 6.0) / 12.0 + 2.0 * alike_voices(said[a], said[b]) + 0.5 * square(same_kinds(kinds[a], kinds[b]))
+            kin[a][b] = k
+            kin[b][a] = k
+        }
+    }
+    kin
+}
+
+/// When to stop joining groups.
+@derive(Copy)
+priv struct Enough {
+    /// This many are left.
+    most: u64 = 1
+    /// The closest two have less than this to do with each other.
+    floor: f64 = 0.0
+    /// The joined group would have more members than this.
+    limit: u64 = std.u64.MAX
+    /// Only pairs with one smaller than this are joined.
+    least: u64 = std.u64.MAX
+}
+
+/// Joins the two groups that have the most to do with each other, again and again. Between joined groups the mean over all
+/// pairs of members counts, so that one good pair doesn't chain strangers together.
+priv fn gather(kin: [Vec<f64>], size: [u64], stop: Enough) -> Vec<u64> {
+    let n = size.len()
+    let of: Vec<u64> = [i for i in 0..n]
+    let big = size.to_vec()
+    let sums: Vec<Vec<f64>> = [[kin[a][b] * (size[a] * size[b]).to_f64() for b in 0..n] for a in 0..n]
+    let left = n
+    while left > stop.most {
+        let to = NONE
+        let from = NONE
+        let best = stop.floor
+        for a in 0..n {
+            if of[a] != a { continue }
+            for b in (a + 1)..n {
+                if of[b] != b || big[a] + big[b] > stop.limit || std.num.min(big[a], big[b]) >= stop.least { continue }
+                let k = sums[a][b] / (big[a] * big[b]).to_f64()
+                if k > best {
+                    best = k
+                    to = a
+                    from = b
+                }
+            }
+        }
+        if to == NONE { break }
+        for i in 0..n {
+            if of[i] == from { of[i] = to }
+            let add = sums[from][i]
+            sums[to][i] += add
+            sums[i][to] += add
+        }
+        big[to] += big[from]
+        left -= 1
+    }
+    let _ = renumber(mut of)
+    of
+}

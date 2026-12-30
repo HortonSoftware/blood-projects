@@ -24,9 +24,11 @@ packages by the word lists in `collect/kinds.blood`, so it is sometimes wrong.
 
 ## How it is made
 
-All of it is written in Blood 0.0.28, in four parts:
+All of it is written in Blood 0.0.28, in five parts:
 
 - `collect/` reads GitHub and writes the list, `docs/projects.json`
+- `graph/` works out the map from that list, which the collector writes to `docs/map.json`: links, regions, their names and where
+  each project lies
 - `site/` is the page: it filters, sorts, counts and draws. Its look, fonts and icons are in `site/files/`
 - `rack/` draws the test tubes
 - `start/` builds the page into `docs/`, which GitHub Pages serves from `main`
@@ -40,7 +42,7 @@ Needs [Blood](https://blood-lang.org/) 0.0.28 and `wasm-ld`, which comes with LL
 From the root of the repo:
 
 ```sh
-blood run start.main             # writes everything in docs/ except projects.json; -- --dev is faster and larger
+blood run start.main             # writes everything in docs/ except projects.json and map.json; -- --dev is faster and larger
 python3 -m http.server -d docs   # any web server will do; then open http://localhost:8000
 ```
 
@@ -61,10 +63,10 @@ If a build says `dlopen refused .../libLLVM.dylib`, put `BLOOD_CC=/usr/bin/clang
 Needs Blood 0.0.28 and a signed-in [GitHub CLI](https://cli.github.com). From the root of the repo:
 
 ```sh
-blood run collect.main -- refresh   # reads GitHub, then writes docs/projects.json
+blood run collect.main -- refresh   # reads GitHub, then writes docs/projects.json and docs/map.json
 ```
 
-Commit `docs/projects.json` and push. The refresh slows itself down when GitHub
+Commit both files and push. The refresh slows itself down when GitHub
 asks. If too much could not be read, the old list is kept.
 
 `refresh` is two steps, which also run by themselves:
@@ -75,6 +77,11 @@ asks. If too much could not be read, the old list is kept.
   when much could not be read, and `--only` builds what `fetch --only` read, next to it.
 
 `blood run collect.main -- compare old.json new.json` prints what differs between two lists.
+
+The map starts from the one before, so everybody stays where they were and only new projects look for a place. It is made from
+nothing when the list has grown or shrunk by about a third since the last time. `blood run collect.main -- map` makes it again from
+`docs/projects.json`; delete `docs/map.json` first to get a new one from nothing. Regions and links come from the words and topics
+of the projects, so some are wrong.
 
 GitHub is asked through `gh`, so no token passes through this program. Blood Watch's list is downloaded with `curl`, which
 macOS, Windows and most Linux systems have. The GitHub login may be able to see private repositories:

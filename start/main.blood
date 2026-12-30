@@ -1,5 +1,5 @@
 //! `blood run start.main`: compiles the page to WebAssembly, writes index.html, and puts both into docs/ beside what is in site/files.
-//! docs/projects.json is the collector's and stays as it is.
+//! docs/projects.json and docs/map.json are the collector's and stay as they are.
 namespace start
 
 priv const TITLE: str = "Projects built with Blood"

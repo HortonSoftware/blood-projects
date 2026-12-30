@@ -1,0 +1,400 @@
+/// Who belongs to which region: found from nothing, or carried on from the map before.
+namespace graph
+
+priv struct Land {
+    /// The small region of each project, or `NONE`.
+    of: Vec<u64>
+    /// The big region around each small one.
+    big: Vec<u64>
+    /// Names from before; `""` where a name has yet to be found.
+    names: Vec<str>
+    big_names: Vec<str>
+}
+
+/// Fewer projects than this are no region.
+priv const LEAST: u64 = 14
+/// How many big regions the map aims for.
+priv const MOST_BIG: u64 = 22
+priv const GRAIN: f64 = 6.0
+/// The least size of the groups that the regions are made of.
+priv const SEEDLING: u64 = 5
+/// Groups with this much in common are about one thing.
+priv const ONE_THING: f64 = 0.95
+/// The most projects in a small region.
+priv const MOST_SMALL: u64 = 130
+/// How much the links count beside the words when a project looks for its region.
+priv const LINKS_SAY: f64 = 0.4
+/// Under this mean fit a region is about nothing.
+priv const MURMUR: f64 = 0.24
+
+/// Finds the regions in `net`, and gives those a place that are only in `whole`.
+priv fn new_land(lex: Lexicon, projects: [Project], net: Net, whole: Net) -> Land {
+    // First many small groups that are each about one thing, then those together that belong together.
+    let of = communities(net, GRAIN)
+    let seeds = dissolve_small(net, mut of, SEEDLING)
+    let kin = kinship(net, lex, projects, of, seeds)
+    join_groups(mut of, gather(kin, sizes(of, seeds), Enough { floor: ONE_THING, limit: MOST_SMALL }))
+    let some = renumber(mut of)
+    let kin = kinship(net, lex, projects, of, some)
+    join_groups(mut of, gather(kin, sizes(of, some), Enough { least: LEAST, limit: MOST_SMALL * 2 }))
+    for round in 0u64..3 {
+        refine(lex, net, some, mut of)
+        disband(lex, some, mut of)
+    }
+    refine(lex, net, some, mut of)
+    let _ = dissolve_small(net, mut of, LEAST)
+    let count = renumber(mut of)
+    settle_loose(lex, projects, whole, count, mut of)
+    let size = sizes(of, count)
+    let placed: u64 = 0
+    for s in size { placed += s }
+    let big = gather(kinship(net, lex, projects, of, count), size, Enough { most: MOST_BIG, limit: placed / 8 })
+    let big_count = renumber(mut big)
+    Land { of, big, names: Vec.filled<str>(count, ""), big_names: Vec.filled<str>(big_count, "") }
+}
+
+/// Lets each project move to the region that it fits best by its links and its words together, a few times over.
+/// One without a region looks for one too.
+priv fn refine(lex: Lexicon, net: Net, count: u64, mut of: Vec<u64>) {
+    for round in 0u64..4 {
+        let said = voices(lex, of, count)
+        let size = sizes(of, count)
+        let next = of.clone()
+        for i in 0..of.len() {
+            // Those without any link wait until the regions are done.
+            if net.near[i].is_empty() { continue }
+            let toward = Vec.filled<f64>(count, 0.0)
+            let all = 0.0
+            for e in net.near[i] {
+                if of[e.to] != NONE { toward[of[e.to]] += e.weight }
+                all += e.weight
+            }
+            let best = of[i]
+            let most = 0.0
+            for c in 0..count {
+                if size[c] == 0 || (size[c] >= MOST_SMALL && c != of[i]) { continue }
+                // A bit more for where it is, so nobody goes back and forth.
+                let s = fit(lex.hits[i], said[c]) + LINKS_SAY * toward[c] / std.f64.max(all, 0.2) + (if c == of[i] { 0.03 } else { 0.0 })
+                if s > most {
+                    most = s
+                    best = c
+                }
+            }
+            if best == next[i] { continue }
+            if next[i] != NONE { size[next[i]] -= 1 }
+            next[i] = best
+            size[best] += 1
+        }
+        of = next.clone()
+    }
+}
+
+/// Lets regions go whose members have little to say to each other: they are what was left between the others.
+priv fn disband(lex: Lexicon, count: u64, mut of: Vec<u64>) {
+    let said = voices(lex, of, count)
+    let size = sizes(of, count)
+    let sum = Vec.filled<f64>(count, 0.0)
+    for i in 0..of.len() {
+        if of[i] != NONE { sum[of[i]] += fit(lex.hits[i], said[of[i]]) }
+    }
+    let order: Vec<u64> = [c for c in 0..count if size[c] > 0]
+    for c in order { sum[c] /= size[c].to_f64() }
+    order.sort_by { a, b => if sum[a] < sum[b] { .Less } else if sum[a] > sum[b] { .Greater } else { a.cmp(b) } }
+    let gone = Vec.filled<bool>(count, false)
+    // Only the worst at once: their members make others clearer or worse.
+    for k in 0..order.len() { gone[order[k]] = (k < order.len() / 12 && sum[order[k]] < MURMUR) || size[order[k]] < LEAST / 2 }
+    for c in mut of {
+        if c != NONE && gone[c] { c = NONE }
+    }
+}
+
+/// Gives each project the group that its own was joined to.
+priv fn join_groups(mut of: Vec<u64>, joined: [u64]) {
+    for c in mut of {
+        if c != NONE { c = joined[c] }
+    }
+}
+
+/// Those that no region took go to where their links are, or else to the region that speaks most like them. One without any link stays out.
+priv fn settle_loose(lex: Lexicon, projects: [Project], net: Net, count: u64, mut of: Vec<u64>) {
+    for round in 0u64..3 {
+        let next = of.clone()
+        for i in 0..of.len() {
+            if of[i] == NONE && !projects[i].follows { next[i] = strongest(net, of, i) }
+        }
+        of = next.clone()
+    }
+    let said = voices(lex, of, count)
+    let next = of.clone()
+    for i in 0..of.len() {
+        if of[i] != NONE || projects[i].follows || net.near[i].is_empty() { continue }
+        let most = 0.0
+        for c in 0..count {
+            let f = fit(lex.hits[i], said[c])
+            if f > most {
+                most = f
+                next[i] = c
+            }
+        }
+    }
+    of = next.clone()
+}
+
+/// The map before, seen from the list of today.
+priv struct Old {
+    /// Where each project of today was; `.None` for a new one.
+    spot: Vec<Option<Spot>>
+    /// Its small region then.
+    of: Vec<u64>
+    big: Vec<u64>
+    names: Vec<str>
+    big_names: Vec<str>
+    wide: f64
+    high: f64
+    ring: Spot
+    since: u64
+}
+
+/// Reads the map before, unless there is none or so much has changed that a new one says more.
+priv fn remember(projects: [Project], before: Option<Before>) -> Option<Old> {
+    let .Some(b) = before else { return .None }
+    let d = b.drawing
+    let own = count_own(projects)
+    if own * 10 > d.since * 13 || own * 10 < d.since * 7 || d.size.len() != 2 || d.ring.len() != 2 || d.x.len() != b.names.len() { return .None }
+    let at: Map<str, u64> = Map.new()
+    for i in 0..b.names.len() { at.insert(std.text.ascii_lower_str(b.names[i]), i) }
+    let spot: Vec<Option<Spot>> = []
+    let then: Vec<u64> = []
+    let used: Set<u64> = Set.new()
+    for p in projects {
+        if at.lookup(std.text.ascii_lower_str(p.name)) is .Some(i) {
+            spot.push(.Some(Spot { x: d.x[i].to_f64(), y: d.y[i].to_f64() }))
+            then.push(if d.r[i] < 0 { NONE } else { d.r[i].to_u64() })
+            if d.r[i] >= 0 && !p.follows { let _ = used.insert(d.r[i].to_u64()) }
+        } else {
+            spot.push(.None)
+            then.push(NONE)
+        }
+    }
+    // Only regions that still have somebody in them go on.
+    let small: Map<u64, u64> = Map.new()
+    let bigs: Map<u64, u64> = Map.new()
+    let big: Vec<u64> = []
+    let names: Vec<str> = []
+    let big_names: Vec<str> = []
+    for k in 0..d.regions.len() {
+        if !used.contains(k) { continue }
+        let home = d.regions[k].inside ?? k
+        let id = bigs.lookup(home) ?? bigs.len()
+        if id == bigs.len() {
+            bigs.insert(home, id)
+            big_names.push(d.regions[home].name.clone())
+        }
+        small.insert(k, small.len())
+        big.push(id)
+        names.push(if home == k { "" } else { d.regions[k].name.clone() })
+    }
+    let of = [if r == NONE { NONE } else { small.lookup(r) ?? NONE } for r in then]
+    .Some(Old {
+        spot, of, big, names, big_names, wide: d.size[0].to_f64(), high: d.size[1].to_f64(),
+        ring: Spot { x: d.ring[0].to_f64(), y: d.ring[1].to_f64() }, since: d.since,
+    })
+}
+
+/// Everybody stays where they were. New projects join the regions they have links to, or make one of their own when there are enough of them.
+priv fn land_from(old: Old, lex: Lexicon, projects: [Project], net: Net) -> Land {
+    let n = projects.len()
+    let count = old.big.len()
+    // A group goes by the number of one of its members, so there is room for every group there could be.
+    let head = Vec.filled<u64>(count, NONE)
+    let start: Vec<u64> = [i for i in 0..n]
+    let free = Vec.filled<bool>(n, false)
+    for i in 0..n {
+        let c = old.of[i]
+        if projects[i].follows { continue }
+        if c == NONE {
+            free[i] = true
+            continue
+        }
+        if head[c] == NONE { head[c] = i }
+        start[i] = head[c]
+    }
+    let s = Groups.new(net, Vec.filled<f64>(n, 0.0), start)
+    let _ = s.settle(net, free, GRAIN)
+    let known: Map<u64, u64> = Map.new()
+    for c in 0..count {
+        if head[c] != NONE { known.insert(head[c], c) }
+    }
+    let members = sizes(s.of, n)
+    let of = Vec.filled<u64>(n, NONE)
+    let big = old.big.clone()
+    let names = old.names.clone()
+    let big_names = old.big_names.clone()
+    for i in 0..n {
+        if projects[i].follows { continue }
+        let g = s.of[i]
+        if known.lookup(g) is .Some(c) {
+            of[i] = c
+        } else if members[g] >= LEAST {
+            known.insert(g, big.len())
+            of[i] = big.len()
+            // Its big region is found below.
+            big.push(NONE)
+            names.push("")
+        }
+    }
+    settle_loose(lex, projects, net, big.len(), mut of)
+    if big.len() > count {
+        let kin = kinship(net, lex, projects, of, big.len())
+        for c in count..big.len() {
+            let best = c
+            let most = 0.0
+            for b in 0..count {
+                if kin[c][b] > most {
+                    most = kin[c][b]
+                    best = b
+                }
+            }
+            if best == c {
+                big[c] = big_names.len()
+                big_names.push("")
+            } else {
+                big[c] = big[best]
+            }
+        }
+    }
+    Land { of, big, names, big_names }
+}
+
+/// Whom each follower goes to: a fork to its parent, another to the project it is most like.
+priv fn follow_whom(projects: [Project], at: Map<str, u64>, near: [Pair]) -> Vec<u64> {
+    let out = Vec.filled<u64>(projects.len(), NONE)
+    for p in near {
+        if out[p.a] == NONE { out[p.a] = p.b }
+    }
+    for i in 0..projects.len() {
+        if projects[i].follows && !projects[i].parent.is_empty() { out[i] = at.lookup(std.text.ascii_lower_str(projects[i].parent)) ?? NONE }
+        if out[i] == i { out[i] = NONE }
+    }
+    out
+}
+
+/// Followers are in the region of the one they follow.
+priv fn follow(projects: [Project], targets: [u64], old: Option<Old>, mut of: Vec<u64>) {
+    if old is .Some(o) {
+        for i in 0..projects.len() {
+            if projects[i].follows { of[i] = o.of[i] }
+        }
+    }
+    // A fork of a fork of a fork is found in the third round.
+    for round in 0u64..6 {
+        for i in 0..projects.len() {
+            if projects[i].follows && of[i] == NONE && targets[i] != NONE { of[i] = of[targets[i]] }
+        }
+    }
+}
+
+priv fn board_from(old: Old, dots: u64) -> Board { Board.new(old.wide, old.high, old.ring, dots) }
+
+/// Lays the regions out as islands and puts a ring around them.
+priv fn new_board(lex: Lexicon, net: Net, land: Land, projects: [Project]) -> Board {
+    let own = own_only(projects, land.of)
+    let count = land.big.len()
+    let r = [(1.32 * SPACING * SPACING * n.to_f64() / 3.14159265).sqrt() + 3.0 for n in sizes(own, count)]
+    let islands = place_islands(r, land.big, kinship(net, lex, projects, own, count))
+    // Only those with a region take part, under numbers of their own.
+    let who: Vec<u64> = [i for i in 0..own.len() if own[i] != NONE]
+    let number = Vec.filled<u64>(own.len(), NONE)
+    for k in 0..who.len() { number[who[k]] = k }
+    let inner = Net.new(who.len())
+    for k in 0..who.len() {
+        for e in net.near[who[k]] {
+            if number[e.to] != NONE { inner.near[k].push(Edge { to: number[e.to], weight: e.weight }) }
+        }
+    }
+    let spots = if who.is_empty() { [] } else { relax(inner, [own[i] for i in who], land.big, islands, r) }
+
+    let left = 0.0
+    let right = 0.0
+    let top = 0.0
+    let bottom = 0.0
+    for p in spots {
+        left = std.f64.min(left, p.x)
+        right = std.f64.max(right, p.x)
+        top = std.f64.min(top, p.y)
+        bottom = std.f64.max(bottom, p.y)
+    }
+    let mid = Spot { x: (left + right) / 2.0, y: (top + bottom) / 2.0 }
+    let shape = std.f64.clamp((right - left) / std.f64.max(bottom - top, 1.0), 1.0, 2.0)
+    let reach = 60.0
+    for p in spots { reach = std.f64.max(reach, std.f64.hypot((p.x - mid.x) / shape, p.y - mid.y)) }
+    let ring = Spot { x: ((reach + 34.0) * shape).round(), y: (reach + 34.0).round() }
+    // Room for those on the ring, and for more that come later.
+    let rest = (projects.len() - who.len()).to_f64()
+    let margin = (rest / lane_room(ring) * 1.1 + 6.0) * RING_STEP + 12.0
+    let board = Board.new(((ring.x + margin) * 2.0).round(), ((ring.y + margin) * 2.0).round(), ring, projects.len())
+    for k in 0..who.len() {
+        let _ = board.settle(who[k], Spot { x: spots[k].x - mid.x + board.wide / 2.0, y: spots[k].y - mid.y + board.high / 2.0 }, CLOSE, 0)
+    }
+    board
+}
+
+/// About how many places the innermost lane of the ring has.
+priv fn lane_room(ring: Spot) -> f64 { std.f64.max(4.4 * (ring.x + ring.y) / 1.4 / RING_STEP, 8.0) }
+
+/// Puts down everybody who has no place yet. Those that the map before knew stay exactly where they were.
+priv fn place_rest(projects: [Project], net: Net, land: Land, targets: [u64], old: Option<Old>, mut board: Board) {
+    let n = projects.len()
+    if old is .Some(o) {
+        for i in 0..n {
+            let .Some(p) = o.spot[i] else { continue }
+            // One from the ring that has found a region moves there.
+            if o.of[i] == NONE && land.of[i] != NONE { continue }
+            board.put(i, p.x, p.y)
+        }
+    }
+    let own_ring: u64 = 0
+    for i in 0..n {
+        if board.placed[i] || projects[i].follows || land.of[i] == NONE { continue }
+        let _ = board.settle(i, among(net, land.of, board, i), CLOSE, 0)
+    }
+    for i in 0..n {
+        if projects[i].follows || land.of[i] != NONE { continue }
+        own_ring += 1
+        if !board.placed[i] { board.to_ring(i, projects[i].name, 0) }
+    }
+    let steps = Vec.filled<u64>(n, 1)
+    for round in 0u64..6 {
+        for i in 0..n {
+            let t = targets[i]
+            if board.placed[i] || !projects[i].follows || t == NONE || !board.placed[t] { continue }
+            steps[t] = board.settle(i, Spot { x: board.x[t], y: board.y[t] }, CLOSE_FORK, steps[t])
+        }
+    }
+    // Forks of what isn't on the list lie outside of the rest.
+    let lane = (own_ring.to_f64() / lane_room(board.ring) * 1.25).to_u64() + 2
+    for i in 0..n {
+        if !board.placed[i] { board.to_ring(i, projects[i].name, lane) }
+    }
+}
+
+/// The middle of the neighbours that are in the same region, or of the region.
+priv fn among(net: Net, of: [u64], board: Board, i: u64) -> Spot {
+    let x = 0.0
+    let y = 0.0
+    let sum = 0.0
+    for e in net.near[i] {
+        if !board.placed[e.to] || of[e.to] != of[i] { continue }
+        x += board.x[e.to] * e.weight
+        y += board.y[e.to] * e.weight
+        sum += e.weight
+    }
+    if sum > 0.0 { return Spot { x: x / sum, y: y / sum } }
+    for j in 0..of.len() {
+        if j == i || of[j] != of[i] || !board.placed[j] { continue }
+        x += board.x[j]
+        y += board.y[j]
+        sum += 1.0
+    }
+    if sum > 0.0 { Spot { x: x / sum, y: y / sum } } else { Spot { x: board.wide / 2.0, y: board.high / 2.0 } }
+}

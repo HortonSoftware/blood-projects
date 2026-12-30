@@ -3,5 +3,5 @@ Package {
     name: "collect"
     entry: "collect.main"
     caps: [.Clock, .Env, .Fs, .Process, .Scheduler, .Stdio]
-    deps: [Dep { name: "regex", source: .Blood }]
+    deps: [Dep { name: "graph" }, Dep { name: "regex", source: .Blood }]
 }
