@@ -70,6 +70,9 @@ blood run start.main             # writes everything in docs/ except projects.js
 python3 -m http.server -d docs   # any web server will do; then open http://localhost:8000
 ```
 
+The build stops, and names the fault, when a link on the page leads nowhere, a picture has no words or size, a script would be blocked by the
+page's own policy, or `page.wasm` has grown too large (`start/main.blood`).
+
 Edit `site/`, `map/`, `rack/`, `masthead/` and `start/`, not `docs/`. `blood run start.masthead.main` draws only the header. After a change there, build and commit `docs/` too. New data needs no build.
 
 Before a commit:

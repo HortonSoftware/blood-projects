@@ -1,0 +1,8 @@
+namespace start
+
+test "a page with a link to nowhere, a picture without words or a program too large is named" {
+    assert faults("<main id=\"list\"><a href=\"#list\">list</a></main>", MOST).is_empty()
+    std.test.assert_contains("link", std.text.join(faults("<a href=\"#gone\">gone</a>", 0), " "), "#gone")
+    std.test.assert_contains("picture", std.text.join(faults("<img src=\"a.png\" width=\"1\" height=\"1\">", 0), " "), "alt")
+    std.test.assert_contains("program", std.text.join(faults("", MOST + 1), " "), "page.wasm")
+}

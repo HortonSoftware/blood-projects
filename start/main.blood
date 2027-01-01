@@ -11,6 +11,7 @@ pub fn main() -> u8 {
         try { build(std.os.args().contains("--dev"))?; 0u8 } catch {
             std.sys.IoError { path, .. } => say("cannot read or write $path")
             std.sys.Nonzero { .. } => say("the page did not compile")
+            Faults { all } => say("the page has faults:\n${std.text.join(all, "\n")}")
         }
     }
 }
@@ -19,15 +20,31 @@ priv fn say(what: str) -> u8 needs { std.sys.Stdio } {
     1
 }
 
-priv fn build(dev: bool) needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Stdio } fails { std.sys.IoError, std.sys.Nonzero } {
+/// What is wrong with the finished page, one line each.
+priv struct Faults { all: Vec<str> }
+/// How many bytes the page's program may have before somebody should look why it grew.
+const MOST: u64 = 620_000
+
+priv fn build(dev: bool) needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Stdio } fails { std.sys.IoError, std.sys.Nonzero, Faults } {
     copy("site/files", "docs")?
     masthead.write("docs")?
     compile(dev)?
-    std.sys.Fs.write("docs/index.html", std.bytes.of_str(page()?))?
-    for f in ["index.html", "page.css", "map.css", "page.wasm", "js/blood-boot.min.js", "js/blood-net.min.js", "js/blood-canvas2d.min.js", "js/blood-tap.min.js"] {
+    let html = page()?
+    let wrong = faults(html, if dev { 0 } else { std.sys.Fs.read("docs/page.wasm")?.len() })
+    if !wrong.is_empty() { fail Faults { all: wrong } }
+    std.sys.Fs.write("docs/index.html", std.bytes.of_str(html))?
+    for f in ["index.html", "page.css", "map.css", "page.wasm", "js/blood-boot-prod.min.js", "js/blood-net.min.js", "js/blood-canvas2d.min.js", "js/blood-tap.min.js"] {
         let bytes = std.sys.Fs.read("docs/$f")?
         std.sys.Stdio.eprintln("${bytes.len()} bytes, ${std.compress.gzip.compress_level(bytes, 9).len()} as gzip: docs/$f")
     }
+}
+
+/// Links to places that are not on the page, names given twice, pictures without words or a size, scripts that the policy would stop,
+/// and a program that has grown too large.
+fn faults(html: str, program: u64) -> Vec<str> {
+    let all = web.build.check_site_html([("/", html.clone())], std.BTreeSet.new())
+    if program > MOST { all.push("page.wasm has $program bytes, more than $MOST") }
+    all
 }
 
 /// Everything in a folder and the folders in it.
@@ -47,6 +64,10 @@ priv fn compile(dev: bool) needs { std.sys.Fs, std.sys.Process, std.sys.Env } fa
     ]
     if dev { words.push("--dev") } else { words.append_move(["--opt", "z", "--lto", "full"]) }
     call.args = move words
+    // Vector code makes some loops over small whole numbers compute wrongly in WebAssembly (issue 4424 of Blood).
+    let around = ["${v.0}=${v.1}" for v in std.sys.Env.vars() if v.0 != "BLOOD_CPU"]
+    around.push("BLOOD_CPU=-mno-simd128")
+    call.env = .Some(around)
     call.stdout = .Inherit
     call.stderr = .Inherit
     let _ = std.sys.Process.run(call)?
@@ -77,7 +98,7 @@ priv fn page() -> str needs { std.sys.Fs } fails { std.sys.IoError } {
             web.Head.Tag.meta("og:type", "website")
             web.Head.Tag.meta("og:url", ADDRESS)
             web.Head.Tag { kind: "script", attrs: [("type", "module"), ("src", file("js/blood-canvas2d.min.js")?)] }
-            web.Head.Tag { kind: "script", attrs: [("type", "module"), ("src", file("js/blood-boot.min.js")?)] }
+            web.Head.Tag { kind: "script", attrs: [("type", "module"), ("src", file("js/blood-boot-prod.min.js")?)] }
             web.Head.Tag { kind: "script", attrs: [("type", "module"), ("src", file("js/blood-tap.min.js")?)] }
         ]
     }
