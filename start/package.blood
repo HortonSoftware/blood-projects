@@ -7,6 +7,6 @@ Package {
     deps: [
         Dep { name: "masthead", caps: [] }
         Dep { name: "site" }
-        Dep { name: "web", source: .Git { url: "https://github.com/anomalyco/blood-web.git", rev: "3f68a548e224f9cdfcc4398dd1dc1cbd0d3f14cd", path: "pkg/web" } }
+        Dep { name: "web", source: .Git { url: "https://github.com/anomalyco/blood-web.git", rev: "3d09b9d3a2099c84f9745422fa05c2d1a091cdfa", path: "pkg/web" } }
     ]
 }

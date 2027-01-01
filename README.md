@@ -45,7 +45,7 @@ What to know about its limits:
 
 ## How it is made
 
-All of it is written in Blood 0.0.28, in seven parts:
+All of it is written in Blood 0.0.30, in seven parts:
 
 - `collect/` reads GitHub and writes the list, `docs/projects.json`
 - `graph/` works out the map from that list, which the collector writes to `docs/map.json`: links, regions, their names and where
@@ -62,7 +62,7 @@ The page runs as WebAssembly on [blood-web](https://github.com/anomalyco/blood-w
 
 ## Build the page
 
-Needs [Blood](https://blood-lang.org/) 0.0.28 and `wasm-ld`, which comes with LLVM's linker (`brew install lld` on a Mac).
+Needs [Blood](https://blood-lang.org/) 0.0.30 and `wasm-ld`, which comes with LLVM's linker (`brew install lld` on a Mac).
 From the root of the repo:
 
 ```sh
@@ -84,7 +84,7 @@ If a build says `dlopen refused .../libLLVM.dylib`, put `BLOOD_CC=/usr/bin/clang
 
 ## Refresh the data
 
-Needs Blood 0.0.28 and a signed-in [GitHub CLI](https://cli.github.com). From the root of the repo:
+Needs Blood 0.0.30 and a signed-in [GitHub CLI](https://cli.github.com). From the root of the repo:
 
 ```sh
 blood run collect.main -- refresh   # reads GitHub, then writes docs/projects.json and docs/map.json

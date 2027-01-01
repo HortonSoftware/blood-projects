@@ -8,7 +8,7 @@ same as under blood-web below.
 
 ## blood-web
 
-The page is built with [blood-web](https://github.com/anomalyco/blood-web) at commit 3f68a548e224f9cdfcc4398dd1dc1cbd0d3f14cd. It is compiled into
+The page is built with [blood-web](https://github.com/anomalyco/blood-web) at commit 3d09b9d3a2099c84f9745422fa05c2d1a091cdfa. It is compiled into
 `docs/page.wasm`, and the files in `site/files/js/` and `docs/js/` are copies of its own.
 
 ```
